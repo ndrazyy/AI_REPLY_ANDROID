@@ -3,6 +3,7 @@ package id.ndrazy.aireply
 import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
+import android.media.projection.MediaProjectionManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -21,6 +22,8 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.Switch
@@ -42,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var modelInput: EditText
     private lateinit var modeSpinner: Spinner
     private lateinit var enabledSwitch: Switch
+    private lateinit var operationModeGroup: RadioGroup
     private lateinit var testResult: TextView
     private val testWorker = Executors.newSingleThreadExecutor()
     private var startupPermissionFlowStarted = false
@@ -54,14 +58,26 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility = 0
         setContentView(buildScreen())
         refreshStatus()
-        window.decorView.post { startStartupPermissionFlow() }
+        window.decorView.post {
+            startStartupPermissionFlow()
+            if (intent.getBooleanExtra(ScreenModeNotifications.EXTRA_START_SCREEN_MODE, false)) {
+                requestScreenCapture()
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
         if (::accessStatus.isInitialized) refreshStatus()
-        if (SecureApiKeyStore.hasKey(this)) {
+        if (SecureApiKeyStore.hasKey(this) && AppPrefs.getOperationMode(this) == "CHAT") {
             QuestionRequestNotifications.showChatLauncher(this)
+        } else {
+            QuestionRequestNotifications.hideChatLauncher(this)
+            if (SecureApiKeyStore.hasKey(this) && !ScreenDetectionService.running) {
+                ScreenModeNotifications.showLauncher(this)
+            } else {
+                ScreenModeNotifications.hideLauncher(this)
+            }
         }
     }
 
@@ -110,7 +126,7 @@ class MainActivity : Activity() {
         ), spacedParams(top = 8))
 
         enabledSwitch = Switch(this).apply {
-            text = "Aktifkan pemantauan notifikasi"
+            text = "Mode 1: baca pesan masuk dari notifikasi aplikasi lain (opsional)"
             textSize = 15f
             setTextColor(white)
             isChecked = AppPrefs.isEnabled(this@MainActivity)
@@ -133,6 +149,85 @@ class MainActivity : Activity() {
             muted
         ), spacedParams(top = 10))
         content.addView(behaviorCard, spacedParams(bottom = 12))
+
+        val operationCard = card()
+        operationCard.addView(sectionHeading("MODE OPERASI"))
+        operationCard.addView(text(
+            "Pilih salah satu mode. Mode 1 untuk chat melalui notifikasi. Mode 2 membaca teks pada layar setelah kamu memberi izin rekam layar Android.",
+            12f,
+            muted
+        ), spacedParams(top = 7))
+        operationModeGroup = RadioGroup(this).apply {
+            orientation = RadioGroup.VERTICAL
+            val chat = RadioButton(this@MainActivity).apply {
+                id = 8101
+                text = "MODE 1 · TANYA JAWAB NOTIFIKASI"
+                textSize = 14f
+                setTextColor(white)
+                isChecked = AppPrefs.getOperationMode(this@MainActivity) == "CHAT"
+            }
+            val screen = RadioButton(this@MainActivity).apply {
+                id = 8102
+                text = "MODE 2 · DETEKSI LAYAR APK"
+                textSize = 14f
+                setTextColor(white)
+                isChecked = AppPrefs.getOperationMode(this@MainActivity) == "SCREEN"
+            }
+            addView(chat)
+            addView(screen)
+            setOnCheckedChangeListener { _, checkedId ->
+                val selected = if (checkedId == 8102) "SCREEN" else "CHAT"
+                if (selected == "SCREEN" && !SecureApiKeyStore.hasKey(this@MainActivity)) {
+                    check(8101)
+                    toast("Simpan API key OpenRouter terlebih dahulu")
+                    return@setOnCheckedChangeListener
+                }
+                AppPrefs.setOperationMode(this@MainActivity, selected)
+                if (selected == "SCREEN") {
+                    AppPrefs.setEnabled(this@MainActivity, false)
+                    if (::enabledSwitch.isInitialized) enabledSwitch.isChecked = false
+                    QuestionRequestNotifications.hideChatLauncher(this@MainActivity)
+                    ScreenModeNotifications.showLauncher(this@MainActivity)
+                    refreshStatus()
+                    toast("Mode Deteksi Layar dipilih. Tekan MULAI DETEKSI.")
+                } else {
+                    stopService(Intent(this@MainActivity, ScreenDetectionService::class.java))
+                    ScreenModeNotifications.hideLauncher(this@MainActivity)
+                    if (SecureApiKeyStore.hasKey(this@MainActivity)) {
+                        QuestionRequestNotifications.showChatLauncher(this@MainActivity)
+                    }
+                    refreshStatus()
+                    toast("Mode Tanya Jawab Notifikasi aktif")
+                }
+            }
+        }
+        operationCard.addView(operationModeGroup, spacedParams(top = 8))
+        operationCard.addView(text(
+            "Mode 2: tekan MULAI, setujui dialog berbagi layar Android, lalu pindah ke aplikasi yang ingin dibaca. AI Reply akan memindai teks baru dan mengirim jawaban ke notifikasi. Tekan RESET saat pindah ke aplikasi/soal lain; STOP untuk mengakhiri rekam layar.",
+            11f,
+            muted
+        ), spacedParams(top = 8))
+        val startDetection = actionButton("MULAI DETEKSI LAYAR", primary = true)
+        startDetection.setOnClickListener { requestScreenCapture() }
+        operationCard.addView(startDetection, spacedParams(top = 12))
+        val resetDetection = actionButton("RESET / PINDAH APLIKASI", primary = false)
+        resetDetection.setOnClickListener {
+            val command = Intent(this, ScreenDetectionService::class.java).setAction(ScreenDetectionService.ACTION_RESET)
+            try {
+                startService(command)
+                toast("Deteksi direset. Pertanyaan baru akan dibaca.")
+            } catch (_: Exception) { toast("Mulai deteksi layar terlebih dahulu") }
+        }
+        operationCard.addView(resetDetection, spacedParams(top = 8))
+        val stopDetection = actionButton("STOP DETEKSI LAYAR", primary = false)
+        stopDetection.setOnClickListener {
+            stopService(Intent(this, ScreenDetectionService::class.java))
+            if (AppPrefs.getOperationMode(this) == "SCREEN") ScreenModeNotifications.showLauncher(this)
+            refreshStatus()
+            toast("Deteksi layar dihentikan")
+        }
+        operationCard.addView(stopDetection, spacedParams(top = 8))
+        content.addView(operationCard, spacedParams(bottom = 12))
 
         val answerCard = card()
         answerCard.addView(sectionHeading("FORMAT JAWABAN"))
@@ -197,6 +292,10 @@ class MainActivity : Activity() {
         val clearKey = actionButton("HAPUS API KEY", primary = false).apply {
             setOnClickListener {
                 SecureApiKeyStore.clear(this@MainActivity)
+                stopService(Intent(this@MainActivity, ScreenDetectionService::class.java))
+                QuestionRequestNotifications.hideChatLauncher(this@MainActivity)
+                ScreenModeNotifications.hideLauncher(this@MainActivity)
+                AppPrefs.setOperationMode(this@MainActivity, "CHAT")
                 apiKeyInput.setText("")
                 AppPrefs.setEnabled(this@MainActivity, false)
                 enabledSwitch.isChecked = false
@@ -251,7 +350,7 @@ class MainActivity : Activity() {
         val privacyCard = card()
         privacyCard.addView(sectionHeading("PRIVASI & BATASAN"))
         privacyCard.addView(text(
-            "Teks notifikasi diproses oleh OpenRouter hanya setelah tombol TANYA JAWABAN ditekan. Isi pesan tidak disimpan sebagai riwayat. API key dienkripsi dengan Android Keystore. KIRIM KE CHAT hanya tersedia bila aplikasi sumber menyediakan aksi Quick Reply Android.",
+            "Mode 1 mengirim pertanyaan yang kamu ketik atau pilih dari notifikasi. Mode 2 memakai izin Rekam Layar Android: OCR dilakukan di perangkat, lalu hanya teks layar yang terdeteksi sebagai pertanyaan dikirim ke OpenRouter. Rekam layar berjalan sampai STOP ditekan. Hindari menampilkan data rahasia; layar yang dilindungi aplikasi mungkin tidak bisa ditangkap.",
             12f,
             muted
         ), spacedParams(top = 8))
@@ -327,6 +426,45 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun requestScreenCapture() {
+        if (!SecureApiKeyStore.hasKey(this)) {
+            toast("Simpan API key OpenRouter terlebih dahulu")
+            return
+        }
+        AppPrefs.setOperationMode(this, "SCREEN")
+        operationModeGroup.check(8102)
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        try {
+            startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_SCREEN_CAPTURE)
+        } catch (e: Exception) {
+            toast("Dialog izin rekam layar gagal dibuka: ${e.message ?: "coba lagi"}")
+        }
+    }
+
+    @Deprecated("Deprecated by Android API; retained for compatibility with MediaProjection consent result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_SCREEN_CAPTURE) return
+        if (resultCode != RESULT_OK || data == null) {
+            AppPrefs.setLastStatus(this, "Izin rekam layar dibatalkan. Deteksi layar belum dimulai.")
+            ScreenModeNotifications.showLauncher(this)
+            refreshStatus()
+            return
+        }
+        val serviceIntent = Intent(this, ScreenDetectionService::class.java)
+            .putExtra(ScreenDetectionService.EXTRA_RESULT_CODE, resultCode)
+            .putExtra(ScreenDetectionService.EXTRA_RESULT_DATA, data)
+        try {
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent) else startService(serviceIntent)
+            ScreenModeNotifications.hideLauncher(this)
+            AppPrefs.setLastStatus(this, "Izin layar diterima. Pindah ke aplikasi yang ingin dideteksi.")
+            refreshStatus()
+        } catch (e: Exception) {
+            AppPrefs.setLastStatus(this, "Gagal menjalankan layanan deteksi: ${e.message ?: "kesalahan sistem"}")
+            toast("Gagal memulai deteksi layar")
+        }
+    }
+
     private fun startStartupPermissionFlow() {
         if (startupPermissionFlowStarted) return
         startupPermissionFlowStarted = true
@@ -357,6 +495,10 @@ class MainActivity : Activity() {
     }
 
     private fun openListenerAccessIfNeeded() {
+        if (AppPrefs.getOperationMode(this) != "CHAT" || !AppPrefs.isEnabled(this)) {
+            refreshStatus()
+            return
+        }
         if (hasNotificationListenerAccess()) {
             refreshStatus()
             return
@@ -434,8 +576,12 @@ class MainActivity : Activity() {
             append(if (notificationAllowed) "DIIZINKAN" else "BELUM DIIZINKAN")
             append("\nAPI key: ")
             append(if (keyReady) "TERSIMPAN" else "BELUM ADA")
-            append("\nPemantauan notifikasi: ")
+            append("\nMode operasi: ")
+            append(if (AppPrefs.getOperationMode(this@MainActivity) == "SCREEN") "DETEKSI LAYAR" else "TANYA JAWAB NOTIFIKASI")
+            append("\nPemantauan notifikasi masuk: ")
             append(if (AppPrefs.isEnabled(this@MainActivity)) "AKTIF" else "NONAKTIF")
+            append("\nDeteksi layar: ")
+            append(if (ScreenDetectionService.running) "BERJALAN" else "BERHENTI")
         }
         activityStatus.text = AppPrefs.getLastStatus(this)
     }
@@ -506,6 +652,10 @@ class MainActivity : Activity() {
         }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val REQUEST_SCREEN_CAPTURE = 7401
+    }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 

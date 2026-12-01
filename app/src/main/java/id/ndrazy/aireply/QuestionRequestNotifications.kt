@@ -18,6 +18,13 @@ object QuestionRequestNotifications {
     private const val CHAT_NOTIFICATION_ID = 71001
     private val sequence = AtomicInteger((System.currentTimeMillis() % 1_000_000_000L).toInt())
 
+    fun hideChatLauncher(context: Context) {
+        try {
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .cancel(CHAT_NOTIFICATION_ID)
+        } catch (_: Exception) { }
+    }
+
     /** Persistent entry point: type any question directly from the notification shade. */
     fun showChatLauncher(context: Context): Boolean {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

@@ -73,3 +73,22 @@ Setelah API key tersimpan dan aplikasi pernah dibuka, AI Reply menampilkan notif
 Pada notifikasi pesan masuk, tersedia **TANYA JAWABAN** untuk menjawab isi pesan dan **TANYA AI** untuk mengetik pertanyaan lain. Untuk soal pilihan ganda dalam mode AUTO, jawaban ditampilkan sebagai huruf beserta teks opsi, misalnya `C. Bakar`.
 
 **Catatan:** fitur input langsung mengandalkan Android RemoteInput. KIRIM KE CHAT hanya ditampilkan jika aplikasi sumber menyediakan aksi Quick Reply.
+
+
+## Dua mode operasi
+
+### Mode 1 — Tanya Jawab Notifikasi
+- Notifikasi tetap **AI Reply siap** menyediakan kolom `TANYA AI`.
+- Pertanyaan dapat diketik langsung dari notification shade tanpa membuka aplikasi.
+- Jawaban tampil sebagai notifikasi dengan tombol `SALIN` dan `TANYA LAGI`.
+- Pemantauan pesan masuk dari aplikasi lain bersifat opsional dan memerlukan Notification Listener.
+
+### Mode 2 — Deteksi Layar APK
+- Pilih `MODE 2 · DETEKSI LAYAR APK` di aplikasi. Notifikasi kontrol `AI Reply · Mode Deteksi Layar` akan muncul; tekan `MULAI DETEKSI` di notifikasi atau tombol mulai di aplikasi.
+- AI Reply akan membuka dialog sistem **Mulai merekam atau mentransmisikan layar**. Persetujuan ini wajib; Android tidak mengizinkan perekaman layar diam-diam.
+- Setelah izin diberikan, layanan foreground membaca layar yang sedang tampil dengan ML Kit OCR setiap sekitar 2,2 detik.
+- Hanya teks yang dikenali sebagai pertanyaan/soal dan lolos filter sensitif yang dikirim ke OpenRouter. Jawaban muncul sebagai notifikasi dan dapat disalin.
+- Notifikasi layanan menyediakan `RESET` untuk menghapus deteksi sebelumnya saat pindah aplikasi/soal, serta `STOP` untuk mengakhiri perekaman.
+- Aplikasi yang memakai proteksi layar (`FLAG_SECURE`) dapat menampilkan layar hitam/kosong saat ditangkap.
+
+**Privasi:** Mode 2 menangkap seluruh tampilan layar yang terlihat selama sesi yang kamu setujui. OCR dilakukan di perangkat; teks pertanyaan yang terdeteksi dikirim ke OpenRouter untuk dijawab. Jangan aktifkan saat layar menampilkan informasi rahasia.

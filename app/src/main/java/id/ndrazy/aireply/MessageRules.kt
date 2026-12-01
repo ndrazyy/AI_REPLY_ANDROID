@@ -11,6 +11,25 @@ object MessageRules {
 
     fun isSensitiveMessage(text: String): Boolean = sensitiveWords.containsMatchIn(text)
 
+    fun extractScreenQuestion(text: String): String {
+        val lines = text.lineSequence().map { it.trim() }
+            .filter { it.isNotBlank() }
+            .filterNot { line ->
+                line.contains("AI Reply", ignoreCase = true) ||
+                    line.contains("Jawaban AI", ignoreCase = true) ||
+                    line.contains("TANYA LAGI", ignoreCase = true) ||
+                    line.contains("Deteksi Layar", ignoreCase = true) ||
+                    line.contains("sedang berpikir", ignoreCase = true) ||
+                    line.equals("SALIN", ignoreCase = true) ||
+                    line.equals("RESET", ignoreCase = true) ||
+                    line.equals("STOP", ignoreCase = true)
+            }
+            .toList()
+        val start = lines.indexOfFirst { it.contains('?') || questionWords.containsMatchIn(it) }
+        val candidate = if (start >= 0) lines.drop(start).take(14) else lines
+        return candidate.joinToString("\n").take(2500)
+    }
+
     fun isEligibleQuestion(text: String): Boolean {
         val normalized = text.trim()
         if (normalized.length < 3 || normalized.length > 2500) return false

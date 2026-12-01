@@ -10,7 +10,7 @@ class AiNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         AppPrefs.setLastStatus(this, "Akses notifikasi tersambung")
-        if (SecureApiKeyStore.hasKey(this)) {
+        if (SecureApiKeyStore.hasKey(this) && AppPrefs.getOperationMode(this) == "CHAT") {
             QuestionRequestNotifications.showChatLauncher(this)
         }
     }
@@ -18,6 +18,7 @@ class AiNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         super.onNotificationPosted(sbn)
         if (sbn.packageName == packageName) return
+        if (AppPrefs.getOperationMode(this) != "CHAT") return
 
         val notification = sbn.notification ?: return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
