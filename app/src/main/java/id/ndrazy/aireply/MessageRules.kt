@@ -2,7 +2,7 @@ package id.ndrazy.aireply
 
 object MessageRules {
     private val questionWords = Regex(
-        "(?i)\\b(apa|apakah|siapa|kapan|dimana|di mana|kemana|ke mana|mengapa|kenapa|bagaimana|berapa|mana|tolong jawab|minta jawaban|jawab ini|soal|jelaskan|sebutkan|tentukan|hitung|pilihlah|manakah|benar|tepat|termasuk|bukan|uraikan|tuliskan|bandingkan|definisikan|lengkapi|urutkan|what|who|when|where|why|how|which|please answer)\\b"
+        "(?i)\\b(apa|apakah|siapa|kapan|dimana|di mana|kemana|ke mana|mengapa|kenapa|bagaimana|berapa|mana|tolong|bantu|jawab|jawablah|minta jawaban|soal|pertanyaan|jelaskan|sebutkan|tentukan|tentukanlah|hitung|hitunglah|pilih|pilihlah|manakah|benar|tepat|termasuk|bukan|uraikan|tuliskan|bandingkan|definisikan|lengkapi|urutkan|kerjakan|isilah|buatkan|hasil dari|berapa hasil|what|who|when|where|why|how|which|solve|calculate|choose|explain|please answer)\\b"
     )
     private val sensitiveWords = Regex(
         "(?i)\\b(otp|one[- ]time password|verification code|kode verifikasi|kode keamanan|security code|password|kata sandi|pin)\\b"
@@ -30,9 +30,35 @@ object MessageRules {
         return candidate.joinToString("\n").take(2500)
     }
 
+    /** Remove only NDRAZY AI's own overlay notification from a screen OCR capture.
+     * The rest of the captured screen remains intact and is sent as context.
+     */
+    fun removeOwnNotificationOverlay(text: String, lastAnswer: String): String {
+        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotBlank() }.toList()
+        val hasOwnAnswerHeader = lines.any {
+            it.contains("Jawaban AI", true) ||
+                it.contains("NDRAZY AI sedang berpikir", true) ||
+                it.contains("NDRAZY AI · Sesi layar aktif", true)
+        }
+        val filtered = lines.filterNot { line ->
+            line.contains("NDRAZY AI sedang berpikir", true) ||
+                line.contains("NDRAZY AI · Sesi layar aktif", true) ||
+                line.equals("MATIKAN AI", true) ||
+                line.equals("HIDUPKAN AI", true) ||
+                line.equals("SALIN", true) ||
+                line.equals("TANYA LAGI", true) ||
+                line.contains("Jawaban AI", true)
+        }.toMutableList()
+        if (hasOwnAnswerHeader && lastAnswer.isNotBlank()) {
+            val answerLines = lastAnswer.lineSequence().map { it.trim() }.filter { it.length >= 4 }.toSet()
+            filtered.removeAll { it in answerLines }
+        }
+        return filtered.joinToString("\n")
+    }
+
     fun isEligibleQuestion(text: String): Boolean {
         val normalized = text.trim()
-        if (normalized.length < 3 || normalized.length > 2500) return false
+        if (normalized.length < 3 || normalized.length > 3500) return false
         if (isSensitiveMessage(normalized)) return false
         return normalized.contains('?') || questionWords.containsMatchIn(normalized) || isMultipleChoice(normalized)
     }

@@ -34,6 +34,7 @@ import com.google.android.gms.tasks.Tasks
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentHashMap
 
 class ScreenDetectionService : Service() {
     private var projection: MediaProjection? = null
@@ -53,7 +54,11 @@ class ScreenDetectionService : Service() {
     }
     private val answerExecutor = Executors.newSingleThreadExecutor()
     private val ocrBusy = AtomicBoolean(false)
-    @Volatile private var lastQuestionHash = ""
+    @Volatile private var lastQuestionHash = "" // last successfully delivered screen
+    @Volatile private var lastFailedHash = ""
+    @Volatile private var lastAttemptAt = 0L
+    @Volatile private var lastPublishedAnswer = ""
+    private val inFlightHashes = ConcurrentHashMap.newKeySet<String>()
     private var isStarted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -66,12 +71,20 @@ class ScreenDetectionService : Service() {
             }
             ACTION_RESET -> {
                 lastQuestionHash = ""
-                AppPrefs.setLastStatus(this, "Deteksi layar direset. Siap membaca pertanyaan di aplikasi berikutnya.")
+                lastFailedHash = ""
+                lastAttemptAt = 0L
+                AppPrefs.setLastStatus(this, "Pembacaan direset. Layar aktif akan dianalisis kembali.")
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_AI -> {
                 val enabled = !AppPrefs.isAiNotificationsEnabled(this)
                 AppPrefs.setAiNotificationsEnabled(this, enabled)
+                if (enabled) {
+                    // Force a fresh analysis of the currently visible screen after resume.
+                    lastQuestionHash = ""
+                    lastFailedHash = ""
+                    lastAttemptAt = 0L
+                }
                 updateForegroundNotification()
                 AppPrefs.setLastStatus(this, if (enabled) "AI dilanjutkan. Sesi rekam layar tetap berjalan." else "AI dijeda. Sesi rekam layar tetap berjalan.")
                 return START_NOT_STICKY
@@ -200,8 +213,16 @@ class ScreenDetectionService : Service() {
             scheduleCapture()
             return
         }
-        val input = InputImage.fromBitmap(bitmap, 0)
-        val tasks = recognizers.map { it.process(input) }
+        val tasks = try {
+            val input = InputImage.fromBitmap(bitmap, 0)
+            recognizers.map { it.process(input) }
+        } catch (e: Exception) {
+            bitmap.recycle()
+            ocrBusy.set(false)
+            AppPrefs.setLastStatus(this, "OCR tidak dapat dimulai: ${e.message?.take(80) ?: "kesalahan recognizer"}")
+            scheduleCapture()
+            return
+        }
         Tasks.whenAllComplete(tasks)
             .addOnSuccessListener { completed ->
                 val blocks = completed.mapNotNull { task ->
@@ -210,7 +231,7 @@ class ScreenDetectionService : Service() {
                 }.distinct()
                 val fullScreenText = blocks.joinToString("\n\n").take(9000)
                 if (fullScreenText.isBlank()) {
-                    AppPrefs.setLastStatus(this, "Layar tertangkap, tetapi teks belum terbaca. Coba perbesar teks atau ubah tampilan aplikasi.")
+                    AppPrefs.setLastStatus(this, "Layar tertangkap, tetapi OCR tidak menemukan teks. Perbesar teks atau pastikan layar tidak dilindungi aplikasi sumber.")
                 } else {
                     handleRecognizedText(fullScreenText)
                 }
@@ -219,7 +240,7 @@ class ScreenDetectionService : Service() {
                 AppPrefs.setLastStatus(this, "OCR layar gagal: ${error.message?.take(80) ?: "coba lagi"}")
             }
             .addOnCompleteListener {
-                bitmap.recycle()
+                if (!bitmap.isRecycled) bitmap.recycle()
                 ocrBusy.set(false)
                 scheduleCapture()
             }
@@ -227,10 +248,9 @@ class ScreenDetectionService : Service() {
 
     private fun handleRecognizedText(rawText: String) {
         if (!AppPrefs.isAiNotificationsEnabled(this)) return
-        // Kirim SEMUA teks OCR dari seluruh layar. Jangan memfilter dengan kata tanya,
-        // nama aplikasi, atau format pilihan ganda: soal bisa berupa instruksi, angka,
-        // tabel, atau kalimat singkat tanpa tanda tanya.
-        val fullScreenText = rawText.trim().take(9000)
+        // Prevent the app's own persistent answer notification from being re-read as a new screen.
+        // All other visible screen content is retained as OCR context.
+        val fullScreenText = MessageRules.removeOwnNotificationOverlay(rawText, lastPublishedAnswer).trim().take(9000)
         if (fullScreenText.length < 2) return
         if (MessageRules.isSensitiveMessage(fullScreenText)) {
             AppPrefs.setLastStatus(this, "Teks layar terbaca, tetapi pengiriman dihentikan karena tampak berisi OTP/PIN/password.")
@@ -241,9 +261,13 @@ class ScreenDetectionService : Service() {
             .digest(normalized.toByteArray())
             .joinToString("") { "%02x".format(it) }
         if (hash == lastQuestionHash) return
-        lastQuestionHash = hash
+        val now = System.currentTimeMillis()
+        if (hash == lastFailedHash && now - lastAttemptAt < SCREEN_RETRY_DELAY_MS) return
+        if (!inFlightHashes.add(hash)) return
+        lastAttemptAt = now
 
         answerExecutor.execute {
+            var delivered = false
             try {
                 val key = SecureApiKeyStore.load(this)
                 if (key.isNullOrBlank()) {
@@ -260,11 +284,24 @@ TUGAS: Analisis seluruh teks layar sebagai satu konteks. Temukan soal, pertanyaa
                 val answer = OpenRouterClient.answerSmart(
                     this, key, AppPrefs.getModel(this), AppPrefs.getMode(this), screenPrompt
                 )
-                AnswerNotifications.show(this, "Analisis Seluruh Layar", answer)
-                AppPrefs.setLastStatus(this, "Seluruh teks layar dianalisis. Jawaban tersedia di notifikasi.")
+                // A user may pause AI while the network request is in progress. In that case
+                // keep the capture session running but discard the late response.
+                if (!AppPrefs.isAiNotificationsEnabled(this)) return@execute
+                delivered = AnswerNotifications.show(this, "Analisis Seluruh Layar", answer)
+                if (delivered) {
+                    lastPublishedAnswer = answer
+                    lastQuestionHash = hash
+                    lastFailedHash = ""
+                    AppPrefs.setLastStatus(this, "Analisis selesai. Jawaban sudah dikirim ke notifikasi.")
+                } else {
+                    lastFailedHash = hash
+                    AppPrefs.setLastStatus(this, "AI sudah menjawab, tetapi notifikasi diblokir. Coba cek izin/kanal; sistem akan mencoba lagi.")
+                }
             } catch (e: Exception) {
-                AppPrefs.setLastStatus(this, "Gagal menganalisis layar: ${e.message?.take(100) ?: "periksa koneksi/API key"}")
+                lastFailedHash = hash
+                AppPrefs.setLastStatus(this, "Analisis layar gagal: ${e.message?.take(120) ?: "periksa koneksi/API key"}. Akan dicoba ulang otomatis.")
             } finally {
+                inFlightHashes.remove(hash)
                 AnswerNotifications.clearProcessing(this)
             }
         }
@@ -290,6 +327,7 @@ TUGAS: Analisis seluruh teks layar sebagai satu konteks. Temukan soal, pertanyaa
         try { imageReader?.close() } catch (_: Exception) { }
         try { projection?.stop() } catch (_: Exception) { }
         try { recognizers.forEach { it.close() } } catch (_: Exception) { }
+        try { answerExecutor.shutdownNow() } catch (_: Exception) { }
         try { workerThread?.quitSafely() } catch (_: Exception) { }
         try { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID) } catch (_: Exception) { }
         running = false
@@ -312,7 +350,8 @@ TUGAS: Analisis seluruh teks layar sebagai satu konteks. Temukan soal, pertanyaa
         const val ACTION_TOGGLE_AI = "id.ndrazy.aireply.TOGGLE_AI_NOTIFICATIONS"
         private const val CHANNEL_ID = "ai_reply_screen_capture"
         private const val NOTIFICATION_ID = 9200
-        private const val CAPTURE_INTERVAL_MS = 2200L
+        private const val CAPTURE_INTERVAL_MS = 2800L
+        private const val SCREEN_RETRY_DELAY_MS = 20_000L
         @Volatile var running = false
             private set
     }

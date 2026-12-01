@@ -16,8 +16,9 @@ import android.widget.Toast
 
 object AnswerNotifications {
     private const val CHANNEL_ID = "ai_reply_answers"
-    private const val ANSWER_NOTIFICATION_ID = 71001
-    private const val PROCESSING_NOTIFICATION_ID = 71002
+    private const val PROCESSING_CHANNEL_ID = "ai_reply_processing"
+    private const val ANSWER_NOTIFICATION_ID = 73011
+    private const val PROCESSING_NOTIFICATION_ID = 73012
 
     fun showProcessing(context: Context, question: String) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -25,13 +26,13 @@ object AnswerNotifications {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
                 NotificationChannel(
-                    CHANNEL_ID,
-                    "Jawaban AI",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply { description = "Jawaban dan status pemrosesan NDRAZY AI" }
+                    PROCESSING_CHANNEL_ID,
+                    "Status Pemrosesan AI",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply { description = "Status sementara saat NDRAZY AI sedang menganalisis" }
             )
         }
-        val notice = Notification.Builder(context, CHANNEL_ID)
+        val notice = Notification.Builder(context, PROCESSING_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_ai)
             .setContentTitle("NDRAZY AI sedang berpikir…")
             .setContentText(question.take(100))
@@ -77,8 +78,8 @@ object AnswerNotifications {
             }
         }
 
+        // Stable ID updates the existing answer instead of cancel/re-post flicker.
         val id = ANSWER_NOTIFICATION_ID
-        try { manager.cancel(ANSWER_NOTIFICATION_ID) } catch (_: Exception) { }
         val openPending = PendingIntent.getActivity(
             context,
             id + 100_000_000,

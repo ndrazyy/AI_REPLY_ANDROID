@@ -112,3 +112,33 @@ Pada notifikasi pesan masuk, tersedia **TANYA JAWABAN** untuk menjawab isi pesan
 - Screen-mode notification action now toggles AI processing only. Pausing AI keeps the active MediaProjection session alive; resuming does not request screen-capture permission again. The separate end-session control stops screen capture.
 
 Build verification note: source changes have been statically checked in this workspace, but a full Android Gradle build and on-device test have not been run here.
+
+
+## NDRAZY AI 2.1.0 — stabilitas dan navigasi
+
+- Dashboard native dengan tab Beranda, Otomatis, Model, dan Pengaturan.
+- Slogan dan tampilan ringkasan status aplikasi di Beranda.
+- ID notifikasi dipisahkan agar launcher Tanya AI, permintaan, jawaban, dan status proses tidak saling menimpa.
+- Permintaan AI dari notifikasi diproses oleh foreground service, bukan pekerjaan jaringan panjang di dalam BroadcastReceiver.
+- Ada notifikasi progres layanan, penanganan error yang terlihat, dan wake lock sementara saat request berjalan agar CPU tidak tidur di tengah request.
+- Permintaan pesan masuk menggunakan satu slot notifikasi terbaru untuk mencegah tumpukan; hasil jawaban menggunakan slot tersendiri.
+- Permintaan lama dibersihkan ketika aplikasi dibuka, tanpa menghapus notifikasi foreground service yang sedang aktif.
+- NotificationListener meminta Android menyambungkan ulang layanan ketika terjadi disconnect.
+- Pesan hanya ditandai sebagai sudah terlihat setelah Android menerima notifikasi permintaan. Jika notifikasi gagal diposting, pesan dapat dicoba lagi.
+- OCR layar tidak lagi menandai layar sebagai selesai sebelum notifikasi jawaban berhasil dikirim. Kegagalan koneksi/model dicoba ulang dengan jeda 20 detik.
+- Teks notifikasi NDRAZY AI sendiri dikecualikan dari konteks OCR berikutnya untuk mencegah jawaban membaca dan menjawab notifikasinya sendiri.
+
+Catatan batasan: NotificationListener hanya bisa membaca teks yang disediakan oleh aplikasi sumber dan Android. Notifikasi yang disembunyikan, dienkripsi, atau hanya menampilkan placeholder tidak dapat dipulihkan oleh aplikasi ini. Perilaku tetap perlu diuji di perangkat Android target karena pengelolaan baterai tiap vendor dapat memutus layanan latar belakang.
+
+
+## NDRAZY AI 2.2.0 — UI profesional dan perbaikan notifikasi
+
+- UI dipisah menjadi halaman Beranda, Otomatis, Model & Koneksi, dan Pengaturan dengan navigasi bawah yang konsisten. Beranda memiliki slogan, ringkasan status, dan akses cepat ke mode.
+- ID notifikasi untuk launcher, permintaan, jawaban, progres, dan foreground request dibuat unik supaya konten tidak saling menimpa.
+- Request dari aksi notifikasi dipindahkan ke `AiRequestService` foreground. Proses jaringan tidak lagi bergantung pada waktu hidup singkat `BroadcastReceiver`; tersedia progres, pelaporan error, dan wake lock sementara selama request.
+- Listener menangani notifikasi group summary, memperluas ekstraksi teks, meminta Android melakukan rebind saat disconnect, dan memulihkan notifikasi aktif yang masih baru ketika listener tersambung kembali.
+- Deduplikasi tidak dilakukan sebelum notifikasi berhasil diposting. Ringkasan dan child notification dengan pesan sama menggunakan fingerprint berbasis sumber, pengirim, teks, dan bucket waktu.
+- Request masuk dan jawaban memakai slot notifikasi terpisah; notifikasi jawaban lama diperbarui pada slot yang sama agar tidak menumpuk.
+- Mode layar menyimpan fingerprint hanya setelah jawaban benar-benar tampil dan mencoba ulang layar yang sama jika request atau posting jawaban gagal. OCR mengabaikan overlay notifikasi NDRAZY AI sendiri untuk menghindari loop.
+
+Verifikasi lokal: XML resource/manifest valid, ID notifikasi unik, manifest service/permission konsisten, dan pemindaian parser Kotlin tidak menemukan error sintaks. Android SDK/Gradle tidak tersedia di lingkungan ini, jadi `assembleDebug` dan uji perangkat belum dapat dijalankan. Build GitHub Actions serta pengujian di HP tetap diperlukan untuk memverifikasi kompatibilitas dan perilaku notifikasi pada ROM perangkat.

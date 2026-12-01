@@ -55,6 +55,7 @@ object AppPrefs {
         prefs(context).edit().putBoolean(KEY_AI_NOTIFICATIONS_ENABLED, enabled).apply()
     }
 
+    @Synchronized
     fun addModelLog(context: Context, line: String) {
         val old = prefs(context).getString(KEY_MODEL_LOG, "").orEmpty()
         val entries = (listOf(line) + old.lines().filter { it.isNotBlank() }).take(30)
