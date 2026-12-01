@@ -61,7 +61,7 @@ class MainActivity : Activity() {
 
     private fun buildScreen(): View {
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(background)
+            setBackgroundColor(this@MainActivity.background)
             isFillViewport = true
             clipToPadding = false
             setPadding(dp(18), dp(18), dp(18), dp(28))
@@ -385,7 +385,7 @@ class MainActivity : Activity() {
         setTextColor(white)
         setHintTextColor(muted)
         textSize = 14f
-        singleLine = true
+        setSingleLine(true)
         inputType = if (password) {
             android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         } else {
