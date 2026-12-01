@@ -91,7 +91,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(24), dp(24), dp(24), dp(24))
-            setBackgroundColor(background)
+            setBackgroundColor(this@MainActivity.background)
         }
         root.addView(text("NDRAZY AI", 30f, white, Typeface.BOLD))
         root.addView(text("SMART NOTIFICATION ASSISTANT", 11f, muted, Typeface.BOLD).apply {
