@@ -35,5 +35,9 @@
         <receiver
             android:name=".CopyAnswerReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".SendQuickReplyReceiver"
+            android:exported="false" />
     </application>
 </manifest>

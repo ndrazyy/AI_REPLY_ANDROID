@@ -63,7 +63,12 @@ class AiNotificationListener : NotificationListenerService() {
                 if (AppPrefs.isAutoSendEnabled(this) && replyAction != null) {
                     autoSent = sendQuickReply(replyAction, answer)
                 }
-                val notificationShown = AnswerNotifications.show(this, sender, answer)
+                val notificationShown = AnswerNotifications.show(
+                    this,
+                    sender,
+                    answer,
+                    replyAction = if (autoSent) null else replyAction
+                )
                 AppPrefs.setLastStatus(
                     this,
                     when {

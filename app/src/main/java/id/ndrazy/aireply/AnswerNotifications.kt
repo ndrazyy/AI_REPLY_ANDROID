@@ -4,18 +4,27 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
+import java.util.LinkedHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import android.widget.Toast
 
 object AnswerNotifications {
     private const val CHANNEL_ID = "ai_reply_answers"
 
-    fun show(context: Context, sender: String, answer: String): Boolean {
+    fun show(
+        context: Context,
+        sender: String,
+        answer: String,
+        replyAction: Notification.Action? = null
+    ): Boolean {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (!manager.areNotificationsEnabled()) {
             AppPrefs.setLastStatus(context, "Notifikasi AI Reply diblokir di pengaturan aplikasi")
@@ -53,7 +62,7 @@ object AnswerNotifications {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = Notification.Builder(context, CHANNEL_ID)
+        val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_ai)
             .setContentTitle("Jawaban AI · ${sender.take(45)}")
             .setContentText(answer)
@@ -62,7 +71,30 @@ object AnswerNotifications {
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(R.drawable.ic_stat_ai, "SALIN", copyPending).build())
-            .build()
+
+        // Tombol hanya muncul jika notifikasi asal menyediakan RemoteInput.
+        val replyId = replyAction?.let { QuickReplyStore.register(it, answer) }
+        if (replyId != null) {
+            val sendIntent = Intent(context, SendQuickReplyReceiver::class.java)
+                .putExtra(SendQuickReplyReceiver.EXTRA_ID, replyId)
+
+            val sendPending = PendingIntent.getBroadcast(
+                context,
+                replyId,
+                sendIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            builder.addAction(
+                Notification.Action.Builder(
+                    R.drawable.ic_stat_ai,
+                    "KIRIM KE CHAT",
+                    sendPending
+                ).build()
+            )
+        }
+
+        val notification = builder.build()
 
         return try {
             manager.notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), notification)
@@ -85,5 +117,73 @@ class CopyAnswerReceiver : BroadcastReceiver() {
 
     companion object {
         const val EXTRA_ANSWER = "answer"
+    }
+}
+
+
+/** Menyimpan aksi balas cepat sementara di memori aplikasi. */
+private object QuickReplyStore {
+    private data class Entry(
+        val action: Notification.Action,
+        val answer: String,
+        val created: Long
+    )
+
+    private val lock = Any()
+    private val sequence = AtomicInteger(2000)
+    private val entries = LinkedHashMap<Int, Entry>()
+
+    fun register(action: Notification.Action, answer: String): Int {
+        val id = sequence.incrementAndGet()
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            entries.entries.removeAll {
+                now - it.value.created > 15 * 60 * 1000L
+            }
+            while (entries.size >= 40) {
+                val first = entries.keys.firstOrNull() ?: break
+                entries.remove(first)
+            }
+            entries[id] = Entry(action, answer, now)
+        }
+        return id
+    }
+
+    fun send(context: Context, id: Int): Boolean {
+        val entry = synchronized(lock) { entries.remove(id) } ?: return false
+        return try {
+            val inputs = entry.action.remoteInputs ?: return false
+            val input = inputs.firstOrNull {
+                it.allowFreeFormInput && it.resultKey.isNotBlank()
+            } ?: return false
+            val actionIntent = entry.action.actionIntent ?: return false
+
+            val fillIn = Intent()
+            val results = Bundle().apply {
+                putCharSequence(input.resultKey, entry.answer)
+            }
+            RemoteInput.addResultsToIntent(inputs, fillIn, results)
+            actionIntent.send(context, 0, fillIn)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+}
+
+class SendQuickReplyReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getIntExtra(EXTRA_ID, -1)
+        val success = QuickReplyStore.send(context, id)
+        Toast.makeText(
+            context,
+            if (success) "Jawaban dikirim ke aplikasi chat"
+            else "Gagal mengirim. Aksi balas cepat tidak tersedia atau kedaluwarsa.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    companion object {
+        const val EXTRA_ID = "quick_reply_id"
     }
 }
