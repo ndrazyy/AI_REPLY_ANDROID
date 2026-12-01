@@ -2,6 +2,7 @@ package id.ndrazy.aireply
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -44,6 +45,8 @@ class MainActivity : Activity() {
     private lateinit var autoSendSwitch: Switch
     private lateinit var testResult: TextView
     private val testWorker = Executors.newSingleThreadExecutor()
+    private var startupPermissionFlowStarted = false
+    private var listenerSettingsOpenedThisLaunch = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,6 +55,7 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility = 0
         setContentView(buildScreen())
         refreshStatus()
+        window.decorView.post { startStartupPermissionFlow() }
     }
 
     override fun onResume() {
@@ -227,17 +231,13 @@ class MainActivity : Activity() {
         val permissionCard = card()
         permissionCard.addView(sectionHeading("IZIN ANDROID"))
         permissionCard.addView(text(
-            "Aktifkan akses pembaca notifikasi di pengaturan Android. Izinkan juga notifikasi AI Reply agar hasil jawaban muncul di layar.",
+            "Akses membaca notifikasi berbeda dari izin notifikasi biasa. Saat aplikasi dibuka, AI Reply akan otomatis meminta izin yang diperlukan. Aktifkan sakelar AI Reply pada halaman Akses Notifikasi Android.",
             12f,
             muted
         ), spacedParams(top = 8))
         val accessButton = actionButton("AKTIFKAN AKSES NOTIFIKASI", primary = true)
         accessButton.setOnClickListener {
-            try {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            } catch (_: Exception) {
-                toast("Pengaturan akses notifikasi tidak dapat dibuka")
-            }
+            openListenerAccessSettings()
         }
         permissionCard.addView(accessButton, spacedParams(top = 12))
         val notificationButton = actionButton("IZINKAN NOTIFIKASI JAWABAN", primary = false)
@@ -321,6 +321,89 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun startStartupPermissionFlow() {
+        if (startupPermissionFlowStarted) return
+        startupPermissionFlowStarted = true
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                502
+            )
+        } else {
+            openListenerAccessIfNeeded()
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+
+        if (requestCode == 502) {
+            refreshStatus()
+            window.decorView.post { openListenerAccessIfNeeded() }
+        }
+    }
+
+    private fun openListenerAccessIfNeeded() {
+        if (hasNotificationListenerAccess()) {
+            refreshStatus()
+            return
+        }
+
+        if (listenerSettingsOpenedThisLaunch) return
+        listenerSettingsOpenedThisLaunch = true
+
+        toast("Aktifkan sakelar AI REPLY pada halaman berikutnya")
+        openListenerAccessSettings()
+    }
+
+    private fun openListenerAccessSettings() {
+        val component = ComponentName(this, AiNotificationListener::class.java)
+
+        try {
+            val intent = if (Build.VERSION.SDK_INT >= 30) {
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).apply {
+                    putExtra(
+                        Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                        component.flattenToString()
+                    )
+                }
+            } else {
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            }
+
+            startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            } catch (_: Exception) {
+                toast("Halaman Akses Notifikasi tidak dapat dibuka")
+            }
+        }
+    }
+
+    private fun hasNotificationListenerAccess(): Boolean {
+        val component = ComponentName(this, AiNotificationListener::class.java)
+
+        return if (Build.VERSION.SDK_INT >= 27) {
+            getSystemService(NotificationManager::class.java)
+                .isNotificationListenerAccessGranted(component)
+        } else {
+            Settings.Secure.getString(
+                contentResolver,
+                "enabled_notification_listeners"
+            ).orEmpty().split(':').any {
+                ComponentName.unflattenFromString(it) == component
+            }
+        }
+    }
+
     private fun requestAnswerNotificationPermission() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -333,12 +416,7 @@ class MainActivity : Activity() {
     }
 
     private fun refreshStatus() {
-        val enabledListeners = Settings.Secure.getString(
-            contentResolver,
-            "enabled_notification_listeners"
-        ).orEmpty()
-        val component = ComponentName(this, AiNotificationListener::class.java).flattenToString()
-        val granted = enabledListeners.contains(component)
+        val granted = hasNotificationListenerAccess()
         val notificationAllowed = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         val keyReady = SecureApiKeyStore.hasKey(this)
