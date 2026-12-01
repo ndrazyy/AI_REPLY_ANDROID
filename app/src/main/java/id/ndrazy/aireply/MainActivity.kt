@@ -243,6 +243,23 @@ class MainActivity : Activity() {
         val notificationButton = actionButton("IZINKAN NOTIFIKASI JAWABAN", primary = false)
         notificationButton.setOnClickListener { requestAnswerNotificationPermission() }
         permissionCard.addView(notificationButton, spacedParams(top = 8))
+
+        val testNotificationButton = actionButton("TES NOTIFIKASI AI REPLY", primary = false)
+        testNotificationButton.setOnClickListener {
+            val shown = AnswerNotifications.show(
+                this,
+                "UJI NOTIFIKASI",
+                "Jika pesan ini muncul, izin notifikasi AI Reply sudah berfungsi."
+            )
+            AppPrefs.setLastStatus(
+                this,
+                if (shown) "Tes notifikasi berhasil dikirim"
+                else "Tes gagal: periksa izin notifikasi dan kanal Jawaban AI"
+            )
+            refreshStatus()
+            toast(if (shown) "Notifikasi tes dikirim" else "Notifikasi diblokir")
+        }
+        permissionCard.addView(testNotificationButton, spacedParams(top = 8))
         content.addView(permissionCard, spacedParams(bottom = 12))
 
         val privacyCard = card()

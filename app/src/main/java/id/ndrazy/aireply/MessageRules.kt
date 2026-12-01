@@ -2,7 +2,7 @@ package id.ndrazy.aireply
 
 object MessageRules {
     private val questionWords = Regex(
-        "(?i)\\b(apa|apakah|siapa|kapan|dimana|di mana|kemana|ke mana|mengapa|kenapa|bagaimana|berapa|mana|tolong jawab|minta jawaban|jawab ini|soal|what|who|when|where|why|how|which|please answer)\\b"
+        "(?i)\\b(apa|apakah|siapa|kapan|dimana|di mana|kemana|ke mana|mengapa|kenapa|bagaimana|berapa|mana|tolong jawab|minta jawaban|jawab ini|soal|jelaskan|sebutkan|tentukan|hitung|pilihlah|manakah|benar|tepat|termasuk|bukan|uraikan|tuliskan|bandingkan|definisikan|lengkapi|urutkan|what|who|when|where|why|how|which|please answer)\\b"
     )
     private val sensitiveWords = Regex(
         "(?i)\\b(otp|one[- ]time password|verification code|kode verifikasi|kode keamanan|security code|password|kata sandi|pin)\\b"

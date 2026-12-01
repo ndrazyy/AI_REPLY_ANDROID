@@ -15,8 +15,12 @@ import android.widget.Toast
 object AnswerNotifications {
     private const val CHANNEL_ID = "ai_reply_answers"
 
-    fun show(context: Context, sender: String, answer: String) {
+    fun show(context: Context, sender: String, answer: String): Boolean {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (!manager.areNotificationsEnabled()) {
+            AppPrefs.setLastStatus(context, "Notifikasi AI Reply diblokir di pengaturan aplikasi")
+            return false
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
@@ -26,6 +30,10 @@ object AnswerNotifications {
                 description = "Jawaban singkat dari AI Reply untuk pertanyaan di notifikasi"
             }
             manager.createNotificationChannel(channel)
+            if (manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) {
+                AppPrefs.setLastStatus(context, "Kanal Jawaban AI dibisukan. Aktifkan kanal ini di pengaturan notifikasi AI Reply")
+                return false
+            }
         }
 
         val openIntent = Intent(context, MainActivity::class.java)
@@ -56,10 +64,12 @@ object AnswerNotifications {
             .addAction(Notification.Action.Builder(R.drawable.ic_stat_ai, "SALIN", copyPending).build())
             .build()
 
-        try {
+        return try {
             manager.notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), notification)
+            true
         } catch (_: SecurityException) {
             AppPrefs.setLastStatus(context, "Jawaban siap, tetapi izin notifikasi aplikasi belum diberikan")
+            false
         }
     }
 }

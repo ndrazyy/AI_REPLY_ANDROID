@@ -19,29 +19,36 @@ class AiNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         super.onNotificationPosted(sbn)
         if (sbn.packageName == packageName) return
-        if (!AppPrefs.isEnabled(this)) return
 
         val notification = sbn.notification ?: return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
         if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
 
-        val replyAction = findReplyAction(notification)
-        val messageText = extractMessageText(notification)
-        if (messageText.isBlank()) return
-
-        // Process readable notification text only when it looks like an actual question.
-        // Quick-reply actions are optional; without one, the answer is still shown locally.
-        if (!MessageRules.isEligibleQuestion(messageText)) return
-
         val sender = notification.extras?.getCharSequence(Notification.EXTRA_TITLE)
             ?.toString()?.takeIf { it.isNotBlank() } ?: sbn.packageName
+        val messageText = extractMessageText(notification)
+
+        if (!AppPrefs.isEnabled(this)) {
+            AppPrefs.setLastStatus(this, "Notifikasi dari $sender diterima, tetapi AI otomatis NONAKTIF")
+            return
+        }
+        if (messageText.isBlank()) {
+            AppPrefs.setLastStatus(this, "Notifikasi dari $sender diterima, tetapi teks tidak tersedia. Periksa pratinjau notifikasi aplikasi sumber.")
+            return
+        }
+        if (!MessageRules.isEligibleQuestion(messageText)) {
+            AppPrefs.setLastStatus(this, "Notifikasi dari $sender diterima, tetapi tidak dikenali sebagai pertanyaan atau berisi data sensitif")
+            return
+        }
+
+        val replyAction = findReplyAction(notification)
         val fingerprint = fingerprint(sbn.packageName, sbn.key, messageText)
         if (!SeenMessages.add(fingerprint)) return
 
         worker.execute {
             val apiKey = SecureApiKeyStore.load(this)
             if (apiKey.isNullOrBlank()) {
-                AppPrefs.setLastStatus(this, "API key belum disimpan")
+                AppPrefs.setLastStatus(this, "Pertanyaan dari $sender terdeteksi, tetapi API key belum disimpan")
                 return@execute
             }
             try {
@@ -56,15 +63,18 @@ class AiNotificationListener : NotificationListenerService() {
                 if (AppPrefs.isAutoSendEnabled(this) && replyAction != null) {
                     autoSent = sendQuickReply(replyAction, answer)
                 }
-                AnswerNotifications.show(this, sender, answer)
+                val notificationShown = AnswerNotifications.show(this, sender, answer)
                 AppPrefs.setLastStatus(
                     this,
-                    if (autoSent) "Jawaban dibuat dan dikirim ke $sender"
-                    else "Jawaban dari $sender siap di notifikasi"
+                    when {
+                        !notificationShown -> "Jawaban AI berhasil dibuat, tetapi notifikasi diblokir Android"
+                        autoSent -> "Jawaban dibuat dan dikirim ke $sender"
+                        else -> "Jawaban dari $sender berhasil dibuat dan notifikasi dikirim"
+                    }
                 )
             } catch (e: Exception) {
                 val reason = e.message?.take(100).orEmpty().ifBlank { "periksa koneksi atau API key" }
-                AppPrefs.setLastStatus(this, "Gagal menjawab: $reason")
+                AppPrefs.setLastStatus(this, "Gagal menjawab $sender: $reason")
             }
         }
     }
@@ -82,8 +92,10 @@ class AiNotificationListener : NotificationListenerService() {
             if (!bundles.isNullOrEmpty()) {
                 try {
                     val messages = Notification.MessagingStyle.Message.getMessagesFromBundleArray(bundles)
-                    val latest = messages.lastOrNull { !it.text.isNullOrBlank() }
-                    if (latest?.text?.isNotBlank() == true) return latest.text.toString().take(2500)
+                    val recentText = messages.takeLast(5)
+                        .mapNotNull { it.text?.toString()?.takeIf { value -> value.isNotBlank() } }
+                        .joinToString("\n")
+                    if (recentText.isNotBlank()) return recentText.take(2500)
                 } catch (_: Exception) {
                     // Fall through to the standard notification text fields.
                 }
