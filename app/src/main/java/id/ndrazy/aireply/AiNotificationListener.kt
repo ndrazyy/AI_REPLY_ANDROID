@@ -29,7 +29,7 @@ class AiNotificationListener : NotificationListenerService() {
         val messageText = extractMessageText(notification)
 
         if (!AppPrefs.isEnabled(this)) {
-            AppPrefs.setLastStatus(this, "Pemantauan notifikasi NONAKTIF. Aktifkan sakelar pemantauan di AI Reply.")
+            AppPrefs.setLastStatus(this, "Pemantauan notifikasi NONAKTIF. Aktifkan sakelar pemantauan di NDRAZY AI.")
             return
         }
         if (messageText.isBlank()) {
@@ -62,9 +62,9 @@ class AiNotificationListener : NotificationListenerService() {
         AppPrefs.setLastStatus(
             this,
             if (shown) {
-                if (replyAction != null) "Pesan dari $sender terdeteksi dengan Quick Reply. Buka notifikasi AI Reply dan tekan TANYA JAWABAN."
+                if (replyAction != null) "Pesan dari $sender terdeteksi dengan Quick Reply. Buka notifikasi NDRAZY AI dan tekan TANYA JAWABAN."
                 else "Pertanyaan dari $sender menunggu tombol TANYA JAWABAN. Pesan asal tidak memiliki Quick Reply."
-            } else "Gagal menampilkan permintaan jawaban. Periksa izin dan kanal notifikasi AI Reply."
+            } else "Gagal menampilkan permintaan jawaban. Periksa izin dan kanal notifikasi NDRAZY AI."
         )
     }
 

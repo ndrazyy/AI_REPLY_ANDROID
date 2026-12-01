@@ -19,7 +19,7 @@ object ScreenModeNotifications {
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "Kontrol Deteksi Layar", NotificationManager.IMPORTANCE_LOW)
-                    .apply { description = "Tombol untuk memulai sesi deteksi layar AI Reply" }
+                    .apply { description = "Tombol untuk memulai sesi deteksi layar NDRAZY AI" }
             )
         }
         val startIntent = Intent(context, MainActivity::class.java)
@@ -33,8 +33,8 @@ object ScreenModeNotifications {
         )
         val notification = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_ai)
-            .setContentTitle("AI Reply · Mode Deteksi Layar")
-            .setContentText("Mode deteksi NONAKTIF · tekan HIDUPKAN untuk mulai membaca layar penuh.")
+            .setContentTitle("NDRAZY AI · Mode Deteksi Layar")
+            .setContentText("Sesi layar belum berjalan · tekan HIDUPKAN DETEKSI untuk memberi izin Android.")
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

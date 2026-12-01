@@ -100,3 +100,15 @@ Pada notifikasi pesan masuk, tersedia **TANYA JAWABAN** untuk menjawab isi pesan
 - Tidak lagi menyaring layar berdasarkan kata tanya atau format pilihan ganda.
 - Notifikasi aktif memiliki satu tombol MATIKAN DETEKSI; saat mati, notifikasi launcher memiliki satu tombol HIDUPKAN DETEKSI. Android tetap meminta persetujuan rekam layar saat dihidupkan kembali.
 - Batasan: secure window/DRM dapat menghasilkan layar hitam; OCR tidak menjamin pembacaan tulisan tangan, gambar/diagram tanpa teks, rumus kompleks, atau semua font/bahasa. Teks layar yang terbaca dikirim ke OpenRouter untuk dianalisis. OTP/PIN/password ditahan agar tidak terkirim.
+
+
+## NDRAZY AI 2.0.0 update
+
+- App display name changed to NDRAZY AI; existing app icon/drawable is retained.
+- Added device-local sign-up/login. This is not cloud authentication and does not sync between devices.
+- OpenRouter API key remains encrypted using Android Keystore.
+- Added free-model discovery, automatic model fallback for rate/quota/temporary errors, and a rolling model activity log.
+- Answer notifications reuse one notification ID and remove older answer-channel notifications before showing the newest answer.
+- Screen-mode notification action now toggles AI processing only. Pausing AI keeps the active MediaProjection session alive; resuming does not request screen-capture permission again. The separate end-session control stops screen capture.
+
+Build verification note: source changes have been statically checked in this workspace, but a full Android Gradle build and on-device test have not been run here.

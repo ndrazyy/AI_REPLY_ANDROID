@@ -15,7 +15,7 @@ object MessageRules {
         val lines = text.lineSequence().map { it.trim() }
             .filter { it.isNotBlank() }
             .filterNot { line ->
-                line.contains("AI Reply", ignoreCase = true) ||
+                line.contains("NDRAZY AI", ignoreCase = true) ||
                     line.contains("Jawaban AI", ignoreCase = true) ||
                     line.contains("TANYA LAGI", ignoreCase = true) ||
                     line.contains("Deteksi Layar", ignoreCase = true) ||

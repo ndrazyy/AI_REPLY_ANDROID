@@ -69,6 +69,13 @@ class ScreenDetectionService : Service() {
                 AppPrefs.setLastStatus(this, "Deteksi layar direset. Siap membaca pertanyaan di aplikasi berikutnya.")
                 return START_NOT_STICKY
             }
+            ACTION_TOGGLE_AI -> {
+                val enabled = !AppPrefs.isAiNotificationsEnabled(this)
+                AppPrefs.setAiNotificationsEnabled(this, enabled)
+                updateForegroundNotification()
+                AppPrefs.setLastStatus(this, if (enabled) "AI dilanjutkan. Sesi rekam layar tetap berjalan." else "AI dijeda. Sesi rekam layar tetap berjalan.")
+                return START_NOT_STICKY
+            }
         }
 
         if (!isStarted) {
@@ -76,7 +83,7 @@ class ScreenDetectionService : Service() {
             @Suppress("DEPRECATION")
             val data = intent?.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
             if (resultCode != android.app.Activity.RESULT_OK || data == null) {
-                AppPrefs.setLastStatus(this, "Izin rekam layar belum diberikan. Buka AI Reply lalu tekan MULAI DETEKSI.")
+                AppPrefs.setLastStatus(this, "Izin rekam layar belum diberikan. Buka NDRAZY AI lalu tekan MULAI DETEKSI.")
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -91,27 +98,40 @@ class ScreenDetectionService : Service() {
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "Deteksi Layar AI", NotificationManager.IMPORTANCE_LOW)
-                    .apply { description = "Status saat AI Reply membaca layar dengan izin pengguna" }
+                    .apply { description = "Status saat NDRAZY AI membaca layar dengan izin pengguna" }
             )
         }
-        val stop = PendingIntent.getService(
-            this, 9202, Intent(this, ScreenDetectionService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_ai)
-            .setContentTitle("AI Reply · Deteksi layar aktif")
-            .setContentText("Mode deteksi AKTIF · layar dipindai penuh setiap beberapa detik")
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .addAction(Notification.Action.Builder(R.drawable.ic_stat_ai, "MATIKAN DETEKSI", stop).build())
-            .build()
+        val notification = buildForegroundNotification()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+    }
+
+
+    private fun buildForegroundNotification(): Notification {
+        val aiEnabled = AppPrefs.isAiNotificationsEnabled(this)
+        val toggle = PendingIntent.getService(
+            this, 9203, Intent(this, ScreenDetectionService::class.java).setAction(ACTION_TOGGLE_AI),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_ai)
+            .setContentTitle("NDRAZY AI · Sesi layar aktif")
+            .setContentText(if (aiEnabled) "AI AKTIF · analisis layar dan kirim jawaban" else "AI DIJEDA · rekam layar tetap berjalan")
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(Notification.Action.Builder(R.drawable.ic_stat_ai, if (aiEnabled) "MATIKAN AI" else "HIDUPKAN AI", toggle).build())
+            .build()
+    }
+
+    private fun updateForegroundNotification() {
+        try {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(NOTIFICATION_ID, buildForegroundNotification())
+        } catch (_: Exception) { }
     }
 
     private fun startProjection(resultCode: Int, data: Intent) {
@@ -140,7 +160,7 @@ class ScreenDetectionService : Service() {
                 imageReader?.surface, null, workerHandler
             )
             isStarted = true
-            AppPrefs.setLastStatus(this, "Deteksi layar aktif. Buka aplikasi soal; AI Reply akan membaca pertanyaan baru.")
+            AppPrefs.setLastStatus(this, "Deteksi layar aktif. Buka aplikasi soal; NDRAZY AI akan membaca pertanyaan baru.")
             scheduleCapture()
         } catch (e: Exception) {
             AppPrefs.setLastStatus(this, "Gagal memulai deteksi layar: ${e.message?.take(100) ?: "kesalahan sistem"}")
@@ -153,6 +173,13 @@ class ScreenDetectionService : Service() {
     }
 
     private fun captureAndRead() {
+        // Keep MediaProjection alive while AI is paused; do not OCR or call the API.
+        if (isStarted && !AppPrefs.isAiNotificationsEnabled(this)) {
+            // Drain the latest frame so the ImageReader producer stays alive while paused.
+            try { imageReader?.acquireLatestImage()?.close() } catch (_: Exception) { }
+            scheduleCapture()
+            return
+        }
         if (!isStarted || ocrBusy.get()) {
             if (isStarted) scheduleCapture()
             return
@@ -199,6 +226,7 @@ class ScreenDetectionService : Service() {
     }
 
     private fun handleRecognizedText(rawText: String) {
+        if (!AppPrefs.isAiNotificationsEnabled(this)) return
         // Kirim SEMUA teks OCR dari seluruh layar. Jangan memfilter dengan kata tanya,
         // nama aplikasi, atau format pilihan ganda: soal bisa berupa instruksi, angka,
         // tabel, atau kalimat singkat tanpa tanda tanya.
@@ -222,14 +250,15 @@ class ScreenDetectionService : Service() {
                     AppPrefs.setLastStatus(this, "API key OpenRouter belum tersimpan")
                     return@execute
                 }
+                if (!AppPrefs.isAiNotificationsEnabled(this)) return@execute
                 AppPrefs.setLastStatus(this, "Seluruh teks layar terbaca. AI sedang menganalisis…")
                 AnswerNotifications.showProcessing(this, "Menganalisis seluruh teks layar")
                 val screenPrompt = """HASIL OCR SELURUH LAYAR (dibaca dari atas ke bawah):
 $fullScreenText
 
 TUGAS: Analisis seluruh teks layar sebagai satu konteks. Temukan soal, pertanyaan, instruksi, atau tugas yang sedang ditampilkan, termasuk yang tidak memakai tanda tanya. Gunakan pilihan jawaban, tabel, angka, dan keterangan lain di bagian mana pun layar. Jawab inti tugas secara langsung dan singkat. Jika layar tidak berisi pertanyaan/tugas, jelaskan singkat isi layar."""
-                val answer = OpenRouterClient.answer(
-                    key, AppPrefs.getModel(this), AppPrefs.getMode(this), screenPrompt
+                val answer = OpenRouterClient.answerSmart(
+                    this, key, AppPrefs.getModel(this), AppPrefs.getMode(this), screenPrompt
                 )
                 AnswerNotifications.show(this, "Analisis Seluruh Layar", answer)
                 AppPrefs.setLastStatus(this, "Seluruh teks layar dianalisis. Jawaban tersedia di notifikasi.")
@@ -280,6 +309,7 @@ TUGAS: Analisis seluruh teks layar sebagai satu konteks. Temukan soal, pertanyaa
         const val EXTRA_RESULT_DATA = "projection_result_data"
         const val ACTION_RESET = "id.ndrazy.aireply.SCREEN_RESET"
         const val ACTION_STOP = "id.ndrazy.aireply.SCREEN_STOP"
+        const val ACTION_TOGGLE_AI = "id.ndrazy.aireply.TOGGLE_AI_NOTIFICATIONS"
         private const val CHANNEL_ID = "ai_reply_screen_capture"
         private const val NOTIFICATION_ID = 9200
         private const val CAPTURE_INTERVAL_MS = 2200L

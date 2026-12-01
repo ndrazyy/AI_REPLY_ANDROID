@@ -42,7 +42,7 @@ object QuestionRequestNotifications {
                 }
             )
             if (manager.getNotificationChannel(CHAT_CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
-                AppPrefs.setLastStatus(context, "Kanal Tanya AI dibisukan. Aktifkan kanal ini di pengaturan notifikasi AI Reply.")
+                AppPrefs.setLastStatus(context, "Kanal Tanya AI dibisukan. Aktifkan kanal ini di pengaturan notifikasi NDRAZY AI.")
                 return false
             }
         }
@@ -70,7 +70,7 @@ object QuestionRequestNotifications {
 
         val notification = Notification.Builder(context, CHAT_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_ai)
-            .setContentTitle("AI Reply siap")
+            .setContentTitle("NDRAZY AI siap")
             .setContentText("Tekan TANYA AI untuk mengetik pertanyaan tanpa membuka aplikasi")
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
@@ -96,7 +96,7 @@ object QuestionRequestNotifications {
     ): Boolean {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (!manager.areNotificationsEnabled()) {
-            AppPrefs.setLastStatus(context, "Notifikasi AI Reply diblokir di pengaturan Android")
+            AppPrefs.setLastStatus(context, "Notifikasi NDRAZY AI diblokir di pengaturan Android")
             return false
         }
 
@@ -111,7 +111,7 @@ object QuestionRequestNotifications {
                 }
             )
             if (manager.getNotificationChannel(REQUEST_CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
-                AppPrefs.setLastStatus(context, "Kanal Permintaan Jawaban AI dibisukan. Aktifkan di pengaturan notifikasi AI Reply.")
+                AppPrefs.setLastStatus(context, "Kanal Permintaan Jawaban AI dibisukan. Aktifkan di pengaturan notifikasi NDRAZY AI.")
                 return false
             }
         }
@@ -233,16 +233,17 @@ class AskAnswerReceiver : BroadcastReceiver() {
                 }
 
                 AnswerNotifications.showProcessing(context, question)
-                val answer = OpenRouterClient.answer(
+                val answer = OpenRouterClient.answerSmart(
+                    context = context,
                     apiKey = apiKey,
-                    model = AppPrefs.getModel(context),
+                    preferredModel = AppPrefs.getModel(context),
                     mode = AppPrefs.getMode(context),
                     question = question
                 )
                 val shown = AnswerNotifications.show(context, sender, answer, replyAction)
                 AppPrefs.setLastStatus(
                     context,
-                    if (shown) "Jawaban siap dan bisa disalin dari notifikasi AI Reply."
+                    if (shown) "Jawaban siap dan bisa disalin dari notifikasi NDRAZY AI."
                     else "Jawaban selesai, tetapi notifikasi tidak tampil. Periksa izin dan kanal Jawaban AI."
                 )
             } catch (e: Exception) {

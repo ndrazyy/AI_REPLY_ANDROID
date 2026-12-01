@@ -13,12 +13,10 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
-import java.util.concurrent.atomic.AtomicInteger
 
 object AnswerNotifications {
     private const val CHANNEL_ID = "ai_reply_answers"
-    private val sequence = AtomicInteger((System.currentTimeMillis() % 1_000_000_000L).toInt())
-
+    private const val ANSWER_NOTIFICATION_ID = 71001
     private const val PROCESSING_NOTIFICATION_ID = 71002
 
     fun showProcessing(context: Context, question: String) {
@@ -30,12 +28,12 @@ object AnswerNotifications {
                     CHANNEL_ID,
                     "Jawaban AI",
                     NotificationManager.IMPORTANCE_HIGH
-                ).apply { description = "Jawaban dan status pemrosesan AI Reply" }
+                ).apply { description = "Jawaban dan status pemrosesan NDRAZY AI" }
             )
         }
         val notice = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_ai)
-            .setContentTitle("AI Reply sedang berpikir…")
+            .setContentTitle("NDRAZY AI sedang berpikir…")
             .setContentText(question.take(100))
             .setProgress(0, 0, true)
             .setOngoing(true)
@@ -59,7 +57,7 @@ object AnswerNotifications {
     ): Boolean {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (!manager.areNotificationsEnabled()) {
-            AppPrefs.setLastStatus(context, "Notifikasi AI Reply diblokir di pengaturan Android")
+            AppPrefs.setLastStatus(context, "Notifikasi NDRAZY AI diblokir di pengaturan Android")
             return false
         }
 
@@ -74,12 +72,13 @@ object AnswerNotifications {
                 }
             )
             if (manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) {
-                AppPrefs.setLastStatus(context, "Kanal Jawaban AI dibisukan. Aktifkan di pengaturan notifikasi AI Reply.")
+                AppPrefs.setLastStatus(context, "Kanal Jawaban AI dibisukan. Aktifkan di pengaturan notifikasi NDRAZY AI.")
                 return false
             }
         }
 
-        val id = nextId()
+        val id = ANSWER_NOTIFICATION_ID
+        try { manager.cancel(ANSWER_NOTIFICATION_ID) } catch (_: Exception) { }
         val openPending = PendingIntent.getActivity(
             context,
             id + 100_000_000,
@@ -167,10 +166,6 @@ object AnswerNotifications {
         }
     }
 
-    private fun nextId(): Int {
-        val id = sequence.incrementAndGet()
-        return if (id > 0) id else sequence.updateAndGet { 6000 }
-    }
 }
 
 class CopyAnswerReceiver : BroadcastReceiver() {

@@ -2,6 +2,7 @@ package id.ndrazy.aireply
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.NotificationManager
 import android.media.projection.MediaProjectionManager
 import android.content.ComponentName
@@ -56,19 +57,14 @@ class MainActivity : Activity() {
         window.statusBarColor = background
         window.navigationBarColor = background
         window.decorView.systemUiVisibility = 0
-        setContentView(buildScreen())
-        refreshStatus()
-        window.decorView.post {
-            startStartupPermissionFlow()
-            if (intent.getBooleanExtra(ScreenModeNotifications.EXTRA_START_SCREEN_MODE, false)) {
-                requestScreenCapture()
-            }
-        }
+        if (LocalAccountStore.isSignedIn(this)) showDashboard() else setContentView(buildAuthScreen())
     }
 
     override fun onResume() {
         super.onResume()
+        if (!LocalAccountStore.isSignedIn(this)) return
         if (::accessStatus.isInitialized) refreshStatus()
+        refreshModelLog()
         if (SecureApiKeyStore.hasKey(this) && AppPrefs.getOperationMode(this) == "CHAT") {
             QuestionRequestNotifications.showChatLauncher(this)
         } else {
@@ -79,6 +75,62 @@ class MainActivity : Activity() {
                 ScreenModeNotifications.hideLauncher(this)
             }
         }
+    }
+
+    private fun showDashboard() {
+        setContentView(buildScreen())
+        refreshStatus()
+        window.decorView.post {
+            startStartupPermissionFlow()
+            if (intent.getBooleanExtra(ScreenModeNotifications.EXTRA_START_SCREEN_MODE, false)) requestScreenCapture()
+        }
+    }
+
+    private fun buildAuthScreen(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            setBackgroundColor(background)
+        }
+        root.addView(text("NDRAZY AI", 30f, white, Typeface.BOLD))
+        root.addView(text("SMART NOTIFICATION ASSISTANT", 11f, muted, Typeface.BOLD).apply {
+            letterSpacing = 0.1f
+            setPadding(0, dp(5), 0, dp(22))
+        })
+        val registered = LocalAccountStore.hasAccount(this)
+        val panel = card()
+        panel.addView(sectionHeading(if (registered) "MASUK" else "DAFTAR AKUN"))
+        panel.addView(text("Akun lokal hanya tersimpan di HP ini dan tidak tersinkron ke perangkat lain.", 12f, muted), spacedParams(top = 8))
+        val user = editField("Nama pengguna")
+        if (registered) {
+            user.setText(LocalAccountStore.username(this))
+            user.isEnabled = false
+        }
+        panel.addView(user, spacedParams(top = 14))
+        val pass = editField("Password minimal 6 karakter", password = true)
+        panel.addView(pass, spacedParams(top = 8))
+        val submit = actionButton(if (registered) "MASUK KE NDRAZY AI" else "BUAT AKUN", true)
+        submit.setOnClickListener {
+            val ok = if (registered) LocalAccountStore.login(this, pass.text.toString())
+                else LocalAccountStore.register(this, user.text.toString(), pass.text.toString())
+            if (ok) {
+                toast(if (registered) "Login berhasil" else "Akun berhasil dibuat")
+                showDashboard()
+            } else toast(if (registered) "Password salah" else "Nama minimal 3 karakter, password minimal 6 karakter")
+        }
+        panel.addView(submit, spacedParams(top = 14))
+        root.addView(panel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        if (registered) {
+            val delete = actionButton("HAPUS AKUN LOKAL", false)
+            delete.setOnClickListener {
+                getSharedPreferences("ndrazy_local_account", MODE_PRIVATE).edit().clear().apply()
+                setContentView(buildAuthScreen())
+                toast("Akun lokal dihapus")
+            }
+            root.addView(delete, spacedParams(top = 10))
+        }
+        return root
     }
 
     private fun buildScreen(): View {
@@ -95,15 +147,16 @@ class MainActivity : Activity() {
         scroll.addView(content)
 
         val brand = TextView(this).apply {
-            text = "AI REPLY"
+            text = "NDRAZY AI"
             setTextColor(white)
             textSize = 30f
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            letterSpacing = 0.04f
+            letterSpacing = 0.06f
+            setPadding(0, 0, 0, dp(2))
         }
         content.addView(brand)
         content.addView(text(
-            "NOTIFICATION ANSWER ASSISTANT",
+            "SMART NOTIFICATION ASSISTANT",
             11f,
             muted,
             Typeface.BOLD
@@ -120,7 +173,7 @@ class MainActivity : Activity() {
         val behaviorCard = card()
         behaviorCard.addView(sectionHeading("CARA KERJA"))
         behaviorCard.addView(text(
-            "Setelah API key tersimpan, notifikasi AI Reply siap menyediakan kolom TANYA AI. Ketik pertanyaan langsung dari notifikasi; jawaban muncul sebagai notifikasi baru dan bisa disalin tanpa membuka aplikasi.",
+            "Setelah API key tersimpan, notifikasi NDRAZY AI siap menyediakan kolom TANYA AI. Ketik pertanyaan langsung dari notifikasi; jawaban muncul sebagai notifikasi baru dan bisa disalin tanpa membuka aplikasi.",
             13f,
             muted
         ), spacedParams(top = 8))
@@ -203,7 +256,7 @@ class MainActivity : Activity() {
         }
         operationCard.addView(operationModeGroup, spacedParams(top = 8))
         operationCard.addView(text(
-            "Mode 2: tekan MULAI, setujui dialog berbagi layar Android, lalu pindah ke aplikasi yang ingin dibaca. AI Reply akan memindai teks baru dan mengirim jawaban ke notifikasi. Tekan RESET saat pindah ke aplikasi/soal lain; STOP untuk mengakhiri rekam layar.",
+            "Mode 2: tekan MULAI, setujui dialog berbagi layar Android, lalu pindah ke aplikasi yang ingin dibaca. NDRAZY AI akan memindai teks baru dan mengirim jawaban ke notifikasi. Tekan RESET saat pindah ke aplikasi/soal lain; STOP untuk mengakhiri rekam layar.",
             11f,
             muted
         ), spacedParams(top = 8))
@@ -219,7 +272,7 @@ class MainActivity : Activity() {
             } catch (_: Exception) { toast("Mulai deteksi layar terlebih dahulu") }
         }
         operationCard.addView(resetDetection, spacedParams(top = 8))
-        val stopDetection = actionButton("STOP DETEKSI LAYAR", primary = false)
+        val stopDetection = actionButton("AKHIRI SESI REKAM LAYAR", primary = false)
         stopDetection.setOnClickListener {
             stopService(Intent(this, ScreenDetectionService::class.java))
             if (AppPrefs.getOperationMode(this) == "SCREEN") ScreenModeNotifications.showLauncher(this)
@@ -272,14 +325,19 @@ class MainActivity : Activity() {
         ), spacedParams(top = 6))
 
         apiCard.addView(text("MODEL", 11f, muted, Typeface.BOLD), spacedParams(top = 14))
-        modelInput = editField("openrouter/auto")
+        modelInput = editField("AUTO GRATIS")
         modelInput.setText(AppPrefs.getModel(this))
         apiCard.addView(modelInput, spacedParams(top = 6))
         apiCard.addView(text(
-            "Mode Auto memakai openrouter/auto. Kamu bisa mengganti model dengan slug dari OpenRouter.",
+            "AUTO GRATIS memilih model gratis yang tersedia. Jika model limit/error, NDRAZY AI mencoba model cadangan dan mencatat hasilnya.",
             11f,
             muted
         ), spacedParams(top = 6))
+        val discover = actionButton("CEK DAFTAR MODEL GRATIS", false)
+        discover.setOnClickListener { discoverModels() }
+        apiCard.addView(discover, spacedParams(top = 8))
+        val logView = text(AppPrefs.getModelLog(this), 10f, muted).apply { tag = "ndrazy_model_log" }
+        apiCard.addView(logView, spacedParams(top = 8))
 
         val saveButton = actionButton("SIMPAN PENGATURAN", primary = true)
         saveButton.setOnClickListener { saveSettings() }
@@ -316,7 +374,7 @@ class MainActivity : Activity() {
         val permissionCard = card()
         permissionCard.addView(sectionHeading("IZIN ANDROID"))
         permissionCard.addView(text(
-            "Akses membaca notifikasi berbeda dari izin notifikasi biasa. Saat aplikasi dibuka, AI Reply akan otomatis meminta izin yang diperlukan. Aktifkan sakelar AI Reply pada halaman Akses Notifikasi Android.",
+            "Akses membaca notifikasi berbeda dari izin notifikasi biasa. Saat aplikasi dibuka, NDRAZY AI akan otomatis meminta izin yang diperlukan. Aktifkan sakelar NDRAZY AI pada halaman Akses Notifikasi Android.",
             12f,
             muted
         ), spacedParams(top = 8))
@@ -329,12 +387,12 @@ class MainActivity : Activity() {
         notificationButton.setOnClickListener { requestAnswerNotificationPermission() }
         permissionCard.addView(notificationButton, spacedParams(top = 8))
 
-        val testNotificationButton = actionButton("TES NOTIFIKASI AI REPLY", primary = false)
+        val testNotificationButton = actionButton("TES NOTIFIKASI NDRAZY AI", primary = false)
         testNotificationButton.setOnClickListener {
             val shown = AnswerNotifications.show(
                 this,
                 "UJI NOTIFIKASI",
-                "Jika pesan ini muncul, izin notifikasi AI Reply sudah berfungsi."
+                "Jika pesan ini muncul, izin notifikasi NDRAZY AI sudah berfungsi."
             )
             AppPrefs.setLastStatus(
                 this,
@@ -350,14 +408,25 @@ class MainActivity : Activity() {
         val privacyCard = card()
         privacyCard.addView(sectionHeading("PRIVASI & BATASAN"))
         privacyCard.addView(text(
-            "Mode 1 mengirim pertanyaan yang kamu ketik atau pilih dari notifikasi. Mode 2 memakai izin Rekam Layar Android: OCR dilakukan di perangkat, lalu hanya teks layar yang terdeteksi sebagai pertanyaan dikirim ke OpenRouter. Rekam layar berjalan sampai STOP ditekan. Hindari menampilkan data rahasia; layar yang dilindungi aplikasi mungkin tidak bisa ditangkap.",
+            "Mode 1 mengirim pertanyaan yang kamu ketik atau pilih dari notifikasi. Mode 2 memakai izin Rekam Layar Android. OCR membaca teks yang terlihat di seluruh layar; teks OCR dikirim ke OpenRouter untuk dianalisis. Tombol MATIKAN AI hanya menjeda pemrosesan dan notifikasi, bukan sesi rekam layar. Gunakan AKHIRI SESI untuk menghentikan rekam layar. Hindari menampilkan data rahasia; layar yang dilindungi aplikasi mungkin tidak bisa ditangkap.",
             12f,
             muted
         ), spacedParams(top = 8))
         content.addView(privacyCard, spacedParams(bottom = 12))
 
+        val accountCard = card()
+        accountCard.addView(sectionHeading("AKUN PERANGKAT"))
+        accountCard.addView(text("Masuk sebagai ${LocalAccountStore.username(this)} · akun lokal perangkat", 12f, muted), spacedParams(top = 7))
+        val logout = actionButton("KELUAR AKUN", false)
+        logout.setOnClickListener {
+            LocalAccountStore.signOut(this)
+            setContentView(buildAuthScreen())
+        }
+        accountCard.addView(logout, spacedParams(top = 10))
+        content.addView(accountCard, spacedParams(bottom = 12))
+
         content.addView(text(
-            "AI REPLY  ·  ANDROID  ·  v1.0.0",
+            "NDRAZY AI  ·  ANDROID  ·  v2.0.0",
             10f,
             muted
         ).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) })
@@ -377,7 +446,7 @@ class MainActivity : Activity() {
                 return
             }
         }
-        val model = modelInput.text?.toString()?.trim().orEmpty().ifBlank { "openrouter/auto" }
+        val model = modelInput.text?.toString()?.trim().orEmpty().ifBlank { "AUTO GRATIS" }
         AppPrefs.setModel(this, model)
         AppPrefs.setMode(this, when (modeSpinner.selectedItemPosition) {
             1 -> "LETTER"
@@ -403,7 +472,7 @@ class MainActivity : Activity() {
             toast("Masukkan API key terlebih dahulu")
             return
         }
-        val model = modelInput.text?.toString()?.trim().orEmpty().ifBlank { "openrouter/auto" }
+        val model = modelInput.text?.toString()?.trim().orEmpty().ifBlank { "AUTO GRATIS" }
         val mode = when (modeSpinner.selectedItemPosition) {
             1 -> "LETTER"
             2 -> "SHORT"
@@ -412,16 +481,52 @@ class MainActivity : Activity() {
         testResult.text = "Menghubungi OpenRouter..."
         testWorker.execute {
             try {
-                val result = OpenRouterClient.answer(
-                    key,
-                    model,
-                    mode,
+                val result = OpenRouterClient.answerSmart(
+                    this, key, model, mode,
                     "Ibu kota Indonesia adalah ...\nA. Bandung\nB. Jakarta\nC. Medan\nD. Surabaya"
                 )
-                runOnUiThread { testResult.text = "Berhasil · Jawaban tes: $result" }
+                runOnUiThread { testResult.text = "Berhasil · Jawaban tes: $result"; refreshModelLog() }
             } catch (e: Exception) {
                 val message = e.message?.take(140) ?: "Koneksi gagal"
-                runOnUiThread { testResult.text = "Gagal · $message" }
+                runOnUiThread { testResult.text = "Gagal · $message"; refreshModelLog() }
+            }
+        }
+    }
+
+    private fun refreshModelLog() {
+        try {
+            window.decorView.findViewWithTag<TextView>("ndrazy_model_log")?.text = AppPrefs.getModelLog(this)
+        } catch (_: Exception) { }
+    }
+
+    private fun discoverModels() {
+        val entered = apiKeyInput.text?.toString()?.trim().orEmpty()
+        val key = if (entered.isNotBlank()) entered else SecureApiKeyStore.load(this)
+        if (key.isNullOrBlank()) { toast("Masukkan dan simpan API key dahulu"); return }
+        testResult.text = "Memuat model gratis dari OpenRouter..."
+        testWorker.execute {
+            try {
+                val models = OpenRouterClient.fetchFreeModels(key)
+                AppPrefs.setCachedFreeModels(this, models)
+                runOnUiThread {
+                    testResult.text = "Ditemukan ${models.size} model gratis"
+                    refreshModelLog()
+                    if (models.isEmpty()) {
+                        toast("Tidak ada model gratis yang dikembalikan API")
+                    } else {
+                        val choices = (listOf("AUTO GRATIS") + models).toTypedArray()
+                        AlertDialog.Builder(this)
+                            .setTitle("Pilih model NDRAZY AI")
+                            .setItems(choices) { _, which ->
+                                modelInput.setText(choices[which])
+                                toast("Model dipilih: ${choices[which]}")
+                            }
+                            .setNegativeButton("TUTUP", null)
+                            .show()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { testResult.text = "Gagal memuat model: ${e.message?.take(120)}" }
             }
         }
     }
@@ -507,7 +612,7 @@ class MainActivity : Activity() {
         if (listenerSettingsOpenedThisLaunch) return
         listenerSettingsOpenedThisLaunch = true
 
-        toast("Aktifkan sakelar AI REPLY pada halaman berikutnya")
+        toast("Aktifkan sakelar NDRAZY AI pada halaman berikutnya")
         openListenerAccessSettings()
     }
 
@@ -580,8 +685,10 @@ class MainActivity : Activity() {
             append(if (AppPrefs.getOperationMode(this@MainActivity) == "SCREEN") "DETEKSI LAYAR" else "TANYA JAWAB NOTIFIKASI")
             append("\nPemantauan notifikasi masuk: ")
             append(if (AppPrefs.isEnabled(this@MainActivity)) "AKTIF" else "NONAKTIF")
-            append("\nDeteksi layar: ")
+            append("\nSesi rekam layar: ")
             append(if (ScreenDetectionService.running) "BERJALAN" else "BERHENTI")
+            append("\nAI notifikasi: ")
+            append(if (AppPrefs.isAiNotificationsEnabled(this@MainActivity)) "AKTIF" else "DIJEDA")
         }
         activityStatus.text = AppPrefs.getLastStatus(this)
     }
@@ -589,7 +696,11 @@ class MainActivity : Activity() {
     private fun card(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(16), dp(16), dp(16), dp(16))
-        background = rounded(surface, 18)
+        background = GradientDrawable().apply {
+            setColor(surface)
+            cornerRadius = dp(18).toFloat()
+            setStroke(dp(1), Color.rgb(38, 52, 74))
+        }
         clipToPadding = false
     }
 
