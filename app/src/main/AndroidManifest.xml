@@ -35,6 +35,12 @@
         <receiver
             android:name=".CopyAnswerReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".SendQuickReplyReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".AskAnswerReceiver"
+            android:exported="false" />
 
         <receiver
             android:name=".SendQuickReplyReceiver"

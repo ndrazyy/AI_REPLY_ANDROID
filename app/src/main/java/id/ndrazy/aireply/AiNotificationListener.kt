@@ -45,43 +45,18 @@ class AiNotificationListener : NotificationListenerService() {
         val fingerprint = fingerprint(sbn.packageName, sbn.key, messageText)
         if (!SeenMessages.add(fingerprint)) return
 
-        worker.execute {
-            val apiKey = SecureApiKeyStore.load(this)
-            if (apiKey.isNullOrBlank()) {
-                AppPrefs.setLastStatus(this, "Pertanyaan dari $sender terdeteksi, tetapi API key belum disimpan")
-                return@execute
-            }
-            try {
-                val answer = OpenRouterClient.answer(
-                    apiKey = apiKey,
-                    model = AppPrefs.getModel(this),
-                    mode = AppPrefs.getMode(this),
-                    question = messageText
-                )
+        val shown = QuestionRequestNotifications.show(
+            this,
+            sender,
+            messageText,
+            replyAction
+        )
 
-                var autoSent = false
-                if (AppPrefs.isAutoSendEnabled(this) && replyAction != null) {
-                    autoSent = sendQuickReply(replyAction, answer)
-                }
-                val notificationShown = AnswerNotifications.show(
-                    this,
-                    sender,
-                    answer,
-                    replyAction = if (autoSent) null else replyAction
-                )
-                AppPrefs.setLastStatus(
-                    this,
-                    when {
-                        !notificationShown -> "Jawaban AI berhasil dibuat, tetapi notifikasi diblokir Android"
-                        autoSent -> "Jawaban dibuat dan dikirim ke $sender"
-                        else -> "Jawaban dari $sender berhasil dibuat dan notifikasi dikirim"
-                    }
-                )
-            } catch (e: Exception) {
-                val reason = e.message?.take(100).orEmpty().ifBlank { "periksa koneksi atau API key" }
-                AppPrefs.setLastStatus(this, "Gagal menjawab $sender: $reason")
-            }
-        }
+        AppPrefs.setLastStatus(
+            this,
+            if (shown) "Pertanyaan dari $sender menunggu tombol TANYA JAWABAN"
+            else "Gagal menampilkan permintaan jawaban. Periksa izin notifikasi AI Reply."
+        )
     }
 
     private fun findReplyAction(notification: Notification): Notification.Action? {
