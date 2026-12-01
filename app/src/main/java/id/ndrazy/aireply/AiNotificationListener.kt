@@ -36,12 +36,12 @@ class AiNotificationListener : NotificationListenerService() {
             AppPrefs.setLastStatus(this, "Notifikasi dari $sender diterima, tetapi teks tidak tersedia. Periksa pratinjau notifikasi aplikasi sumber.")
             return
         }
-        if (!MessageRules.isEligibleQuestion(messageText)) {
-            AppPrefs.setLastStatus(this, "Notifikasi dari $sender diterima, tetapi tidak dikenali sebagai pertanyaan atau berisi data sensitif")
+        val replyAction = findReplyAction(notification)
+
+        if (!MessageRules.isEligibleQuestion(messageText) && replyAction == null) {
+            AppPrefs.setLastStatus(this, "Notifikasi dilewati: bukan pertanyaan dan tidak memiliki tombol balas cepat")
             return
         }
-
-        val replyAction = findReplyAction(notification)
         val fingerprint = fingerprint(sbn.packageName, sbn.key, messageText)
         if (!SeenMessages.add(fingerprint)) return
 
