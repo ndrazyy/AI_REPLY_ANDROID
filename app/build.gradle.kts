@@ -11,8 +11,8 @@ android {
         applicationId = "id.ndrazy.aireply"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.2.0"
+        versionCode = 3
+        versionName = "1.2.0"
     }
 
     buildTypes {

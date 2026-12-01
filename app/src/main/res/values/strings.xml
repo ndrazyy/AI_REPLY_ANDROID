@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">NDRAZY AI</string>
-    <string name="notification_listener_label">NDRAZY AI notification reader</string>
-    <string name="notification_listener_description">Reads message notifications that you allow so NDRAZY AI can prepare concise answers.</string>
+    <string name="app_name">AI Reply</string>
+    <string name="notification_listener_label">AI Reply notification reader</string>
+    <string name="notification_listener_description">Reads message notifications that you allow so AI Reply can prepare concise answers.</string>
 </resources>

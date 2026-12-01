@@ -9,18 +9,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 object QuestionRequestNotifications {
     private const val REQUEST_CHANNEL = "ai_reply_requests"
     private const val CHAT_CHANNEL = "ai_reply_chat_input"
-    private const val CHAT_NOTIFICATION_ID = 73010
-    private const val REQUEST_NOTIFICATION_ID = 73014
-
-    fun dismissRequest(context: Context, id: Int) {
-        if (id <= 0) return
-        try { (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(id) }
-        catch (_: Exception) { }
-    }
+    private const val CHAT_NOTIFICATION_ID = 71001
+    private val sequence = AtomicInteger((System.currentTimeMillis() % 1_000_000_000L).toInt())
 
     fun hideChatLauncher(context: Context) {
         try {
@@ -46,7 +42,7 @@ object QuestionRequestNotifications {
                 }
             )
             if (manager.getNotificationChannel(CHAT_CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
-                AppPrefs.setLastStatus(context, "Kanal Tanya AI dibisukan. Aktifkan kanal ini di pengaturan notifikasi NDRAZY AI.")
+                AppPrefs.setLastStatus(context, "Kanal Tanya AI dibisukan. Aktifkan kanal ini di pengaturan notifikasi AI Reply.")
                 return false
             }
         }
@@ -74,7 +70,7 @@ object QuestionRequestNotifications {
 
         val notification = Notification.Builder(context, CHAT_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_ai)
-            .setContentTitle("NDRAZY AI siap")
+            .setContentTitle("AI Reply siap")
             .setContentText("Tekan TANYA AI untuk mengetik pertanyaan tanpa membuka aplikasi")
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
@@ -96,11 +92,12 @@ object QuestionRequestNotifications {
         context: Context,
         sender: String,
         question: String,
-        replyAction: Notification.Action?
+        replyAction: Notification.Action?,
+        messageFingerprint: String
     ): Boolean {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (!manager.areNotificationsEnabled()) {
-            AppPrefs.setLastStatus(context, "Notifikasi NDRAZY AI diblokir di pengaturan Android")
+            AppPrefs.setLastStatus(context, "Notifikasi AI Reply diblokir di pengaturan Android")
             return false
         }
 
@@ -115,12 +112,12 @@ object QuestionRequestNotifications {
                 }
             )
             if (manager.getNotificationChannel(REQUEST_CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
-                AppPrefs.setLastStatus(context, "Kanal Permintaan Jawaban AI dibisukan. Aktifkan di pengaturan notifikasi NDRAZY AI.")
+                AppPrefs.setLastStatus(context, "Kanal Permintaan Jawaban AI dibisukan. Aktifkan di pengaturan notifikasi AI Reply.")
                 return false
             }
         }
 
-        val id = REQUEST_NOTIFICATION_ID
+        val id = nextId()
         val openPending = PendingIntent.getActivity(
             context,
             id + 1,
@@ -132,7 +129,8 @@ object QuestionRequestNotifications {
             .putExtra(AskAnswerReceiver.EXTRA_SENDER, sender)
             .putExtra(AskAnswerReceiver.EXTRA_QUESTION, "")
             .putExtra(AskAnswerReceiver.EXTRA_REPLY_ACTION, replyAction)
-            .putExtra(AskAnswerReceiver.EXTRA_REQUEST_NOTIFICATION_ID, REQUEST_NOTIFICATION_ID)
+            .putExtra(AskAnswerReceiver.EXTRA_REQUEST_NOTIFICATION_ID, id)
+            .putExtra(AskAnswerReceiver.EXTRA_REQUEST_FINGERPRINT, messageFingerprint)
         val manualPending = PendingIntent.getBroadcast(
             context,
             id + 10_000,
@@ -155,7 +153,8 @@ object QuestionRequestNotifications {
             .putExtra(AskAnswerReceiver.EXTRA_SENDER, sender)
             .putExtra(AskAnswerReceiver.EXTRA_QUESTION, question)
             .putExtra(AskAnswerReceiver.EXTRA_REPLY_ACTION, replyAction)
-            .putExtra(AskAnswerReceiver.EXTRA_REQUEST_NOTIFICATION_ID, REQUEST_NOTIFICATION_ID)
+            .putExtra(AskAnswerReceiver.EXTRA_REQUEST_NOTIFICATION_ID, id)
+            .putExtra(AskAnswerReceiver.EXTRA_REQUEST_FINGERPRINT, messageFingerprint)
         val answerPending = PendingIntent.getBroadcast(
             context,
             id,
@@ -195,6 +194,10 @@ object QuestionRequestNotifications {
         PendingIntent.FLAG_UPDATE_CURRENT or
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
 
+    private fun nextId(): Int {
+        val id = sequence.incrementAndGet()
+        return if (id > 0) id else sequence.updateAndGet { 5000 }
+    }
 }
 
 class AskAnswerReceiver : BroadcastReceiver() {
@@ -210,14 +213,13 @@ class AskAnswerReceiver : BroadcastReceiver() {
         }
         @Suppress("DEPRECATION")
         val replyAction = intent.getParcelableExtra<Notification.Action>(EXTRA_REPLY_ACTION)
-        val requestNotificationId = intent.getIntExtra(EXTRA_REQUEST_NOTIFICATION_ID, 0)
 
         if (question.isBlank()) {
-            AppPrefs.setLastStatus(context, "Pertanyaan kosong. Ketuk TANYA AI lalu masukkan pertanyaan.")
+            AppPrefs.setLastStatus(context, "Pertanyaan kosong. Tekan TANYA AI lalu ketik pertanyaan.")
             return
         }
-        if (question.length > 9000) {
-            AppPrefs.setLastStatus(context, "Pertanyaan terlalu panjang. Maksimal 9.000 karakter.")
+        if (question.length > 2500) {
+            AppPrefs.setLastStatus(context, "Pertanyaan terlalu panjang. Maksimal 2.500 karakter.")
             return
         }
         if (MessageRules.isSensitiveMessage(question)) {
@@ -225,18 +227,43 @@ class AskAnswerReceiver : BroadcastReceiver() {
             return
         }
 
-        QuestionRequestNotifications.dismissRequest(context, requestNotificationId)
-        val work = Intent(context, AiRequestService::class.java)
-            .putExtra(AiRequestService.EXTRA_SENDER, sender)
-            .putExtra(AiRequestService.EXTRA_QUESTION, question)
-            .putExtra(AiRequestService.EXTRA_REPLY_ACTION, replyAction)
-        try {
-            if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(work)
-            else context.startService(work)
-            AppPrefs.setLastStatus(context, "Permintaan diterima. NDRAZY AI sedang menyiapkan jawaban…")
-        } catch (e: Exception) {
-            AppPrefs.setLastStatus(context, "Tidak bisa memulai pemrosesan AI: ${e.message?.take(100) ?: "kesalahan Android"}")
-            AnswerNotifications.show(context, "NDRAZY AI", "Permintaan belum dapat diproses. Buka aplikasi dan periksa status layanan.")
+        val pendingResult = goAsync()
+        executor.execute {
+            try {
+                AppPrefs.setLastStatus(context, "Sedang menjawab: ${question.take(70)}")
+                val apiKey = SecureApiKeyStore.load(context)
+                if (apiKey.isNullOrBlank()) {
+                    AppPrefs.setLastStatus(context, "API key OpenRouter belum disimpan")
+                    return@execute
+                }
+
+                AnswerNotifications.showProcessing(context, question)
+                val answer = OpenRouterClient.answer(
+                    apiKey = apiKey,
+                    model = AppPrefs.getModel(context),
+                    mode = AppPrefs.getMode(context),
+                    question = question
+                )
+                val shown = AnswerNotifications.show(context, sender, answer, replyAction)
+                if (shown) {
+                    val fingerprint = intent.getStringExtra(EXTRA_REQUEST_FINGERPRINT).orEmpty()
+                    AppPrefs.markNotificationHandled(context, fingerprint)
+                    val requestNotificationId =
+                        intent.getIntExtra(EXTRA_REQUEST_NOTIFICATION_ID, 0)
+                    NotificationCleanup.schedule(context, requestNotificationId)
+                }
+                AppPrefs.setLastStatus(
+                    context,
+                    if (shown) "Jawaban siap dan bisa disalin dari notifikasi AI Reply."
+                    else "Jawaban selesai, tetapi notifikasi tidak tampil. Periksa izin dan kanal Jawaban AI."
+                )
+            } catch (e: Exception) {
+                val reason = e.message?.take(120).orEmpty().ifBlank { "periksa koneksi dan API key" }
+                AppPrefs.setLastStatus(context, "Gagal meminta jawaban: $reason")
+            } finally {
+                AnswerNotifications.clearProcessing(context)
+                pendingResult.finish()
+            }
         }
     }
 
@@ -246,5 +273,7 @@ class AskAnswerReceiver : BroadcastReceiver() {
         const val EXTRA_REPLY_ACTION = "request_reply_action"
         const val EXTRA_TYPED_QUESTION = "typed_question"
         const val EXTRA_REQUEST_NOTIFICATION_ID = "request_notification_id"
+        const val EXTRA_REQUEST_FINGERPRINT = "request_notification_fingerprint"
+        private val executor = Executors.newSingleThreadExecutor()
     }
 }

@@ -2,120 +2,119 @@ package id.ndrazy.aireply
 
 import android.app.Notification
 import android.content.ComponentName
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.security.MessageDigest
 import java.util.LinkedHashMap
 
 class AiNotificationListener : NotificationListenerService() {
-    private companion object {
-        const val MAX_REPLAY_AGE_MS = 3 * 60 * 1000L
-        const val DUPLICATE_BUCKET_MS = 5000L
+    override fun onCreate() {
+        super.onCreate()
+        currentListener = this
     }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
-        AppPrefs.setLastStatus(this, "Akses notifikasi tersambung. Memeriksa notifikasi terbaru…")
+        currentListener = this
+        AppPrefs.setLastStatus(this, "Akses notifikasi tersambung")
         if (SecureApiKeyStore.hasKey(this) && AppPrefs.getOperationMode(this) == "CHAT") {
             QuestionRequestNotifications.showChatLauncher(this)
         }
-        // Recover recent messages that were posted while Android was reconnecting this listener.
-        // Only replay recent active notifications; never replay the entire notification history.
-        try {
-            activeNotifications
-                ?.filter { System.currentTimeMillis() - it.postTime <= MAX_REPLAY_AGE_MS }
-                ?.sortedBy { it.postTime }
-                ?.forEach { active ->
-                    try { handlePostedNotification(active, replay = true) }
-                    catch (_: Exception) { /* One malformed notification must not kill the listener. */ }
-                }
-        } catch (_: Exception) {
-            AppPrefs.setLastStatus(this, "Listener tersambung, tetapi daftar notifikasi aktif tidak dapat dibaca.")
-        }
+        // Some Android/OEM builds bind the listener after a message has already arrived.
+        // Re-check active notifications so those messages are not silently missed.
+        rescanActiveNotifications()
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
-        AppPrefs.setLastStatus(this, "Akses notifikasi terputus. NDRAZY AI meminta Android menyambungkan ulang.")
-        try {
-            NotificationListenerService.requestRebind(ComponentName(this, AiNotificationListener::class.java))
-        } catch (_: Exception) { }
+        AppPrefs.setLastStatus(this, "Akses pembaca notifikasi terputus. Android diminta menyambungkan kembali.")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                NotificationListenerService.requestRebind(
+                    ComponentName(this, AiNotificationListener::class.java)
+                )
+            } catch (_: Exception) { }
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         super.onNotificationPosted(sbn)
+        processNotificationSafely(sbn)
+    }
+
+    override fun onDestroy() {
+        if (currentListener === this) currentListener = null
+        super.onDestroy()
+    }
+
+    private fun rescanActiveNotifications() {
+        if (!AppPrefs.isEnabled(this) || AppPrefs.getOperationMode(this) != "CHAT") return
         try {
-            handlePostedNotification(sbn, replay = false)
+            activeNotifications?.forEach { processNotificationSafely(it) }
         } catch (e: Exception) {
-            AppPrefs.setLastStatus(this, "Gagal membaca notifikasi sumber: ${e.message?.take(90) ?: "format tidak didukung"}")
+            AppPrefs.setLastStatus(
+                this,
+                "Gagal memeriksa notifikasi aktif: ${e.message?.take(90) ?: "akses Android"}"
+            )
         }
     }
 
-    private fun handlePostedNotification(sbn: StatusBarNotification, replay: Boolean) {
+    private fun processNotificationSafely(sbn: StatusBarNotification) {
+        try {
+            processNotification(sbn)
+        } catch (e: Exception) {
+            AppPrefs.setLastStatus(
+                this,
+                "Gagal membaca notifikasi: ${e.message?.take(100) ?: "format tidak didukung"}"
+            )
+        }
+    }
+
+    private fun processNotification(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
-        if (AppPrefs.getOperationMode(this) != "CHAT" || !AppPrefs.isEnabled(this)) return
-        if (replay && System.currentTimeMillis() - sbn.postTime > MAX_REPLAY_AGE_MS) return
+        if (AppPrefs.getOperationMode(this) != "CHAT") return
+        if (!AppPrefs.isEnabled(this)) return
 
         val notification = sbn.notification ?: return
-        // Do not discard group summaries: some chat apps put the only readable preview there.
-        if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        // Do not discard FLAG_ONGOING_EVENT globally: some messaging apps update a valid
+        // message notification in place while retaining this flag.
 
-        val sender = notification.extras?.getCharSequence(Notification.EXTRA_TITLE)
+        val extras = notification.extras
+        val sender = extras?.getCharSequence(Notification.EXTRA_TITLE)
             ?.toString()?.takeIf { it.isNotBlank() } ?: sbn.packageName
         val messageText = extractMessageText(notification)
+        if (messageText.isBlank()) return
 
-        if (messageText.isBlank()) {
-            AppPrefs.setLastStatus(this, "Notifikasi dari $sender diterima, tetapi teks tidak tersedia. Aktifkan pratinjau pesan di aplikasi sumber.")
-            return
-        }
         val replyAction = findReplyAction(notification)
-
         if (MessageRules.isSensitiveMessage(messageText)) {
             AppPrefs.setLastStatus(this, "Notifikasi dari $sender dilewati karena berisi kemungkinan OTP, password, atau PIN")
             return
         }
-        if (!MessageRules.isEligibleQuestion(messageText) && replyAction == null) {
-            AppPrefs.setLastStatus(this, "Pesan dari $sender belum terdeteksi sebagai pertanyaan. Teks tetap tidak dikirim.")
-            return
-        }
+        if (!MessageRules.isEligibleQuestion(messageText) && replyAction == null) return
+
         val actionSignature = replyAction?.remoteInputs
             ?.joinToString(",") { it.resultKey }
             ?: "no-quick-reply"
-        // Use content + sender + short time bucket rather than notification key. Group summary
-        // and child notifications can have different keys while carrying the same message.
-        val fingerprint = fingerprint(
-            sbn.packageName,
-            sender,
-            messageText,
-            actionSignature,
-            sbn.postTime / DUPLICATE_BUCKET_MS
-        )
-        if (SeenMessages.contains(fingerprint)) return
+        val fingerprint = fingerprint(sbn.packageName, sbn.key, sbn.postTime, messageText, actionSignature)
+        if (AppPrefs.wasNotificationHandled(this, fingerprint)) return
+        if (!SeenMessages.shouldShow(fingerprint)) return
 
-        val shown = QuestionRequestNotifications.show(this, sender, messageText, replyAction)
-        // Only suppress a duplicate after Android accepted the notification. If permission/channel
-        // blocks the first attempt, a later update or listener reconnect can retry it.
-        if (shown) SeenMessages.add(fingerprint)
+        val shown = QuestionRequestNotifications.show(this, sender, messageText, replyAction, fingerprint)
+        // A failed post must not poison the de-duplication cache. A later repost/rescan can retry.
+        if (shown) SeenMessages.markShown(fingerprint)
 
         AppPrefs.setLastStatus(
             this,
             if (shown) {
-                if (replay) "Notifikasi terbaru dari $sender dipulihkan setelah listener tersambung."
-                else if (replyAction != null) "Pesan dari $sender terdeteksi dengan Quick Reply. Tekan TANYA JAWABAN."
-                else "Pertanyaan dari $sender menunggu tombol TANYA JAWABAN."
-            } else "Gagal menampilkan permintaan dari $sender. Periksa izin dan kanal Permintaan Jawaban AI."
+                if (replyAction != null) {
+                    "Pesan dari $sender terdeteksi dengan Quick Reply. Buka notifikasi AI Reply dan tekan TANYA JAWABAN."
+                } else {
+                    "Pertanyaan dari $sender menunggu tombol TANYA JAWABAN. Pesan asal tidak memiliki Quick Reply."
+                }
+            } else "Gagal menampilkan permintaan jawaban. Periksa izin dan kanal notifikasi AI Reply."
         )
-    }
-
-    private fun fingerprint(
-        packageName: String,
-        sender: String,
-        text: String,
-        actionSignature: String,
-        timeBucket: Long
-    ): String {
-        val raw = "$packageName|$sender|$text|$actionSignature|$timeBucket".toByteArray(Charsets.UTF_8)
-        return MessageDigest.getInstance("SHA-256").digest(raw)
-            .joinToString("") { "%02x".format(it) }
     }
 
     private fun findReplyAction(notification: Notification): Notification.Action? {
@@ -126,66 +125,94 @@ class AiNotificationListener : NotificationListenerService() {
 
     private fun extractMessageText(notification: Notification): String {
         val extras = notification.extras ?: return ""
-        val parts = LinkedHashSet<String>()
 
-        if (android.os.Build.VERSION.SDK_INT >= 24) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             val bundles = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
             if (!bundles.isNullOrEmpty()) {
                 try {
                     val messages = Notification.MessagingStyle.Message.getMessagesFromBundleArray(bundles)
-                    messages.takeLast(6).forEach { message ->
-                        message.text?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let(parts::add)
-                    }
-                } catch (_: Exception) { }
+                    val recentText = messages.takeLast(8)
+                        .mapNotNull { it.text?.toString()?.takeIf(String::isNotBlank) }
+                        .joinToString("\n")
+                    if (recentText.isNotBlank()) return recentText.take(2500)
+                } catch (_: Exception) {
+                    // Continue with standard extras used by other notification styles.
+                }
             }
         }
 
-        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { line ->
-            line?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let(parts::add)
+        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        if (!lines.isNullOrEmpty()) {
+            val joined = lines.joinToString("\n") { it?.toString().orEmpty() }
+                .trim()
+            if (joined.isNotBlank()) return joined.take(2500)
         }
-        listOf(
+
+        val candidates = listOf(
             Notification.EXTRA_BIG_TEXT,
             Notification.EXTRA_TEXT,
             Notification.EXTRA_SUMMARY_TEXT,
-            Notification.EXTRA_SUB_TEXT
-        ).forEach { key ->
-            extras.getCharSequence(key)?.toString()?.trim()?.takeIf { it.isNotBlank() }?.let(parts::add)
+            Notification.EXTRA_SUB_TEXT,
+            Notification.EXTRA_INFO_TEXT
+        )
+        for (key in candidates) {
+            val value = extras.getCharSequence(key)?.toString()?.trim().orEmpty()
+            if (value.isNotBlank()) return value.take(2500)
         }
-        return parts.joinToString("\n").take(3500)
+        return ""
     }
 
+    private fun fingerprint(
+        packageName: String,
+        key: String,
+        postTime: Long,
+        text: String,
+        actionSignature: String
+    ): String {
+        val raw = "$packageName|$key|$postTime|$text|$actionSignature".toByteArray(Charsets.UTF_8)
+        return MessageDigest.getInstance("SHA-256").digest(raw)
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        @Volatile private var currentListener: AiNotificationListener? = null
+
+        /** Re-read currently visible messages after the user enables monitoring. */
+        fun rescanActiveNotifications() {
+            currentListener?.rescanActiveNotifications()
+        }
+    }
 }
 
-/** Small in-memory de-duplication window. Message text is not written to disk. */
+/** Message payloads stay in memory only; successful posts are de-duplicated briefly. */
 private object SeenMessages {
-    private const val MAX_ENTRIES = 200
-    private const val MAX_AGE_MS = 10 * 60 * 1000L
+    private const val MAX_ENTRIES = 250
+    private const val MAX_AGE_MS = 45 * 1000L
     private val seen = LinkedHashMap<String, Long>()
 
     @Synchronized
-    fun contains(fingerprint: String): Boolean {
+    fun shouldShow(fingerprint: String): Boolean {
         prune()
-        return seen.containsKey(fingerprint)
+        return !seen.containsKey(fingerprint)
     }
 
     @Synchronized
-    fun add(fingerprint: String): Boolean {
+    fun markShown(fingerprint: String) {
         prune()
-        if (seen.containsKey(fingerprint)) return false
         seen[fingerprint] = System.currentTimeMillis()
         while (seen.size > MAX_ENTRIES) {
-            val first = seen.entries.iterator()
-            if (first.hasNext()) {
-                first.next()
-                first.remove()
-            } else break
+            val iterator = seen.entries.iterator()
+            if (!iterator.hasNext()) break
+            iterator.next()
+            iterator.remove()
         }
-        return true
     }
 
     private fun prune() {
         val now = System.currentTimeMillis()
         val iterator = seen.entries.iterator()
-        while (iterator.hasNext()) if (now - iterator.next().value > MAX_AGE_MS) iterator.remove()
+        while (iterator.hasNext()) {
+            if (now - iterator.next().value > MAX_AGE_MS) iterator.remove()
+        }
     }
 }

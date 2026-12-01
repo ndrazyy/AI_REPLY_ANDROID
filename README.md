@@ -18,6 +18,7 @@ Aplikasi Android native berbasis Kotlin. AI Reply membaca teks notifikasi yang d
 - Melewati pesan yang terdeteksi berisi OTP, kode verifikasi, password, atau PIN.
 - Isi pesan tidak disimpan sebagai riwayat di aplikasi. Status aktivitas terakhir saja yang disimpan.
 - Nama pengirim tidak dikirim ke OpenRouter; hanya teks pertanyaannya.
+- Pesan permintaan AI Reply yang sudah berhasil dijawab akan dihapus otomatis sekitar 30 detik setelah jawaban tampil.
 
 ## Batasan penting
 
@@ -87,58 +88,25 @@ Pada notifikasi pesan masuk, tersedia **TANYA JAWABAN** untuk menjawab isi pesan
 - Pilih `MODE 2 · DETEKSI LAYAR APK` di aplikasi. Notifikasi kontrol `AI Reply · Mode Deteksi Layar` akan muncul; tekan `MULAI DETEKSI` di notifikasi atau tombol mulai di aplikasi.
 - AI Reply akan membuka dialog sistem **Mulai merekam atau mentransmisikan layar**. Persetujuan ini wajib; Android tidak mengizinkan perekaman layar diam-diam.
 - Setelah izin diberikan, layanan foreground membaca layar yang sedang tampil dengan ML Kit OCR setiap sekitar 2,2 detik.
-- Hanya teks yang dikenali sebagai pertanyaan/soal dan lolos filter sensitif yang dikirim ke OpenRouter. Jawaban muncul sebagai notifikasi dan dapat disalin.
-- Notifikasi layanan menyediakan `RESET` untuk menghapus deteksi sebelumnya saat pindah aplikasi/soal, serta `STOP` untuk mengakhiri perekaman.
+- Teks OCR seluruh layar yang lolos filter sensitif dikirim ke OpenRouter sebagai satu konteks. Jawaban muncul sebagai notifikasi dan dapat disalin.
+- Tombol `MATIKAN AI-NOTIF` / `HIDUPKAN AI-NOTIF` hanya menjeda atau melanjutkan OCR dan analisis AI. MediaProjection tetap aktif, jadi tidak perlu meminta izin rekam layar ulang ketika AI dijeda.
+- Tombol `STOP REKAM LAYAR` benar-benar mengakhiri sesi MediaProjection. Untuk memulai sesi baru, Android akan meminta persetujuan layar lagi.
+- Notifikasi layanan menyediakan `RESET` dari halaman aplikasi untuk menghapus deteksi sebelumnya saat pindah aplikasi/soal.
 - Aplikasi yang memakai proteksi layar (`FLAG_SECURE`) dapat menampilkan layar hitam/kosong saat ditangkap.
 
-**Privasi:** Mode 2 menangkap seluruh tampilan layar yang terlihat selama sesi yang kamu setujui. OCR dilakukan di perangkat; teks pertanyaan yang terdeteksi dikirim ke OpenRouter untuk dijawab. Jangan aktifkan saat layar menampilkan informasi rahasia.
+**Privasi:** Mode 2 menangkap seluruh tampilan layar yang terlihat selama sesi yang kamu setujui. OCR dilakukan di perangkat; teks layar yang terbaca dikirim ke OpenRouter untuk dianalisis. Jangan aktifkan saat layar menampilkan informasi rahasia.
 
 
 ## Perbaikan pembacaan layar penuh
 - Mode layar menangkap seluruh tampilan Android melalui MediaProjection, tidak bergantung pada nama aplikasi sumber.
 - OCR menjalankan model Latin, Chinese, Devanagari, Japanese, dan Korean; teks gabungan seluruh layar dikirim sebagai satu konteks ke OpenRouter.
 - Tidak lagi menyaring layar berdasarkan kata tanya atau format pilihan ganda.
-- Notifikasi aktif memiliki satu tombol MATIKAN DETEKSI; saat mati, notifikasi launcher memiliki satu tombol HIDUPKAN DETEKSI. Android tetap meminta persetujuan rekam layar saat dihidupkan kembali.
+- Notifikasi layanan memisahkan tombol MATIKAN/HIDUPKAN AI-NOTIF dari tombol STOP REKAM LAYAR. Menjeda AI tidak menghentikan MediaProjection.
 - Batasan: secure window/DRM dapat menghasilkan layar hitam; OCR tidak menjamin pembacaan tulisan tangan, gambar/diagram tanpa teks, rumus kompleks, atau semua font/bahasa. Teks layar yang terbaca dikirim ke OpenRouter untuk dianalisis. OTP/PIN/password ditahan agar tidak terkirim.
 
-
-## NDRAZY AI 2.0.0 update
-
-- App display name changed to NDRAZY AI; existing app icon/drawable is retained.
-- Added device-local sign-up/login. This is not cloud authentication and does not sync between devices.
-- OpenRouter API key remains encrypted using Android Keystore.
-- Added free-model discovery, automatic model fallback for rate/quota/temporary errors, and a rolling model activity log.
-- Answer notifications reuse one notification ID and remove older answer-channel notifications before showing the newest answer.
-- Screen-mode notification action now toggles AI processing only. Pausing AI keeps the active MediaProjection session alive; resuming does not request screen-capture permission again. The separate end-session control stops screen capture.
-
-Build verification note: source changes have been statically checked in this workspace, but a full Android Gradle build and on-device test have not been run here.
-
-
-## NDRAZY AI 2.1.0 — stabilitas dan navigasi
-
-- Dashboard native dengan tab Beranda, Otomatis, Model, dan Pengaturan.
-- Slogan dan tampilan ringkasan status aplikasi di Beranda.
-- ID notifikasi dipisahkan agar launcher Tanya AI, permintaan, jawaban, dan status proses tidak saling menimpa.
-- Permintaan AI dari notifikasi diproses oleh foreground service, bukan pekerjaan jaringan panjang di dalam BroadcastReceiver.
-- Ada notifikasi progres layanan, penanganan error yang terlihat, dan wake lock sementara saat request berjalan agar CPU tidak tidur di tengah request.
-- Permintaan pesan masuk menggunakan satu slot notifikasi terbaru untuk mencegah tumpukan; hasil jawaban menggunakan slot tersendiri.
-- Permintaan lama dibersihkan ketika aplikasi dibuka, tanpa menghapus notifikasi foreground service yang sedang aktif.
-- NotificationListener meminta Android menyambungkan ulang layanan ketika terjadi disconnect.
-- Pesan hanya ditandai sebagai sudah terlihat setelah Android menerima notifikasi permintaan. Jika notifikasi gagal diposting, pesan dapat dicoba lagi.
-- OCR layar tidak lagi menandai layar sebagai selesai sebelum notifikasi jawaban berhasil dikirim. Kegagalan koneksi/model dicoba ulang dengan jeda 20 detik.
-- Teks notifikasi NDRAZY AI sendiri dikecualikan dari konteks OCR berikutnya untuk mencegah jawaban membaca dan menjawab notifikasinya sendiri.
-
-Catatan batasan: NotificationListener hanya bisa membaca teks yang disediakan oleh aplikasi sumber dan Android. Notifikasi yang disembunyikan, dienkripsi, atau hanya menampilkan placeholder tidak dapat dipulihkan oleh aplikasi ini. Perilaku tetap perlu diuji di perangkat Android target karena pengelolaan baterai tiap vendor dapat memutus layanan latar belakang.
-
-
-## NDRAZY AI 2.2.0 — UI profesional dan perbaikan notifikasi
-
-- UI dipisah menjadi halaman Beranda, Otomatis, Model & Koneksi, dan Pengaturan dengan navigasi bawah yang konsisten. Beranda memiliki slogan, ringkasan status, dan akses cepat ke mode.
-- ID notifikasi untuk launcher, permintaan, jawaban, progres, dan foreground request dibuat unik supaya konten tidak saling menimpa.
-- Request dari aksi notifikasi dipindahkan ke `AiRequestService` foreground. Proses jaringan tidak lagi bergantung pada waktu hidup singkat `BroadcastReceiver`; tersedia progres, pelaporan error, dan wake lock sementara selama request.
-- Listener menangani notifikasi group summary, memperluas ekstraksi teks, meminta Android melakukan rebind saat disconnect, dan memulihkan notifikasi aktif yang masih baru ketika listener tersambung kembali.
-- Deduplikasi tidak dilakukan sebelum notifikasi berhasil diposting. Ringkasan dan child notification dengan pesan sama menggunakan fingerprint berbasis sumber, pengirim, teks, dan bucket waktu.
-- Request masuk dan jawaban memakai slot notifikasi terpisah; notifikasi jawaban lama diperbarui pada slot yang sama agar tidak menumpuk.
-- Mode layar menyimpan fingerprint hanya setelah jawaban benar-benar tampil dan mencoba ulang layar yang sama jika request atau posting jawaban gagal. OCR mengabaikan overlay notifikasi NDRAZY AI sendiri untuk menghindari loop.
-
-Verifikasi lokal: XML resource/manifest valid, ID notifikasi unik, manifest service/permission konsisten, dan pemindaian parser Kotlin tidak menemukan error sintaks. Android SDK/Gradle tidak tersedia di lingkungan ini, jadi `assembleDebug` dan uji perangkat belum dapat dijalankan. Build GitHub Actions serta pengujian di HP tetap diperlukan untuk memverifikasi kompatibilitas dan perilaku notifikasi pada ROM perangkat.
+## Perbaikan stabilitas notifikasi (v1.2.0)
+- Konfigurasi Notification Listener tetap memakai permission khusus sistem `BIND_NOTIFICATION_LISTENER_SERVICE`.
+- Saat listener tersambung kembali, notifikasi aktif dipindai ulang. Saat sakelar pemantauan dinyalakan, aplikasi juga memindai notifikasi aktif yang masih ada.
+- Jika notifikasi gagal ditampilkan karena izin/kanal, fingerprint tidak dimasukkan ke cache; percobaan berikutnya masih dapat ditampilkan.
+- Cache deduplikasi sementara dipersingkat menjadi 45 detik; fingerprint dari notifikasi yang sudah berhasil dijawab disimpan sebagai hash saja selama maksimal 24 jam agar notifikasi aktif tidak dibuat ulang.
+- Filter `FLAG_ONGOING_EVENT` yang terlalu luas dihapus; ekstraksi pesan mendukung lebih banyak field teks notifikasi dan dibatasi ke 2.500 karakter agar sesuai dengan batas input AI.

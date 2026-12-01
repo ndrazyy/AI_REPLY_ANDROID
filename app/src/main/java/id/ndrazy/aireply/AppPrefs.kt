@@ -5,14 +5,14 @@ import android.content.Context
 object AppPrefs {
     private const val FILE = "ai_reply_settings"
     private const val KEY_ENABLED = "enabled"
+    private const val KEY_SCREEN_AI_ENABLED = "screen_ai_notifications_enabled"
     private const val KEY_OPERATION_MODE = "operation_mode"
     private const val KEY_MODEL = "model"
     private const val KEY_MODE = "mode"
     private const val KEY_LAST_STATUS = "last_status"
-    private const val KEY_AI_NOTIFICATIONS_ENABLED = "ai_notifications_enabled"
-    private const val KEY_MODEL_LOG = "model_log"
-    private const val KEY_FREE_MODELS = "free_models_cache"
-    private const val KEY_FREE_MODELS_TIME = "free_models_cache_time"
+    private const val KEY_HANDLED_NOTIFICATIONS = "handled_notification_fingerprints"
+    private const val HANDLED_TTL_MS = 24 * 60 * 60 * 1000L
+    private const val MAX_HANDLED_FINGERPRINTS = 200
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -29,8 +29,16 @@ object AppPrefs {
         prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
     }
 
+    /** Controls AI analysis/answer notifications only; it must never stop MediaProjection. */
+    fun isScreenAiEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SCREEN_AI_ENABLED, true)
+
+    fun setScreenAiEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SCREEN_AI_ENABLED, enabled).apply()
+    }
+
     fun getModel(context: Context): String =
-        prefs(context).getString(KEY_MODEL, "AUTO GRATIS") ?: "AUTO GRATIS"
+        prefs(context).getString(KEY_MODEL, "openrouter/auto") ?: "openrouter/auto"
 
     fun setModel(context: Context, model: String) {
         prefs(context).edit().putString(KEY_MODEL, model).apply()
@@ -47,38 +55,51 @@ object AppPrefs {
         prefs(context).edit().putString(KEY_LAST_STATUS, status).apply()
     }
 
-    // Pause AI responses without stopping the MediaProjection screen-capture session.
-    fun isAiNotificationsEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_AI_NOTIFICATIONS_ENABLED, true)
-
-    fun setAiNotificationsEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_AI_NOTIFICATIONS_ENABLED, enabled).apply()
-    }
-
-    @Synchronized
-    fun addModelLog(context: Context, line: String) {
-        val old = prefs(context).getString(KEY_MODEL_LOG, "").orEmpty()
-        val entries = (listOf(line) + old.lines().filter { it.isNotBlank() }).take(30)
-        prefs(context).edit().putString(KEY_MODEL_LOG, entries.joinToString("\n")).apply()
-    }
-
-    fun getCachedFreeModels(context: Context): List<String>? {
-        val p = prefs(context)
-        val savedAt = p.getLong(KEY_FREE_MODELS_TIME, 0L)
-        if (System.currentTimeMillis() - savedAt > 6 * 60 * 60 * 1000L) return null
-        val raw = p.getString(KEY_FREE_MODELS, "").orEmpty()
-        return raw.lines().filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }
-    }
-
-    fun setCachedFreeModels(context: Context, models: List<String>) {
-        prefs(context).edit().putString(KEY_FREE_MODELS, models.joinToString("\n"))
-            .putLong(KEY_FREE_MODELS_TIME, System.currentTimeMillis()).apply()
-    }
-
-    fun getModelLog(context: Context): String =
-        prefs(context).getString(KEY_MODEL_LOG, "Belum ada aktivitas model") ?: "Belum ada aktivitas model"
-
     fun getLastStatus(context: Context): String =
         prefs(context).getString(KEY_LAST_STATUS, "Belum ada pertanyaan diproses")
             ?: "Belum ada pertanyaan diproses"
+
+    /** Stores hashes only (never message text) to prevent answered active notifications reappearing. */
+    @Synchronized
+    fun wasNotificationHandled(context: Context, fingerprint: String): Boolean {
+        if (fingerprint.isBlank()) return false
+        val store = prefs(context)
+        val now = System.currentTimeMillis()
+        val entries = store.getStringSet(KEY_HANDLED_NOTIFICATIONS, emptySet())
+            ?.toMutableSet() ?: mutableSetOf()
+        val valid = entries.mapNotNull { decodeHandledEntry(it) }
+            .filter { now - it.first in 0..HANDLED_TTL_MS }
+        if (valid.size != entries.size) {
+            store.edit().putStringSet(KEY_HANDLED_NOTIFICATIONS, valid.map { encodeHandledEntry(it.first, it.second) }.toSet()).apply()
+        }
+        return valid.any { it.second == fingerprint }
+    }
+
+    @Synchronized
+    fun markNotificationHandled(context: Context, fingerprint: String) {
+        if (fingerprint.isBlank()) return
+        val store = prefs(context)
+        val now = System.currentTimeMillis()
+        val entries = store.getStringSet(KEY_HANDLED_NOTIFICATIONS, emptySet())
+            ?.toMutableSet() ?: mutableSetOf()
+        val valid = entries.mapNotNull { decodeHandledEntry(it) }
+            .filter { now - it.first in 0..HANDLED_TTL_MS }
+            .filterNot { it.second == fingerprint }
+            .plus(now to fingerprint)
+            .sortedBy { it.first }
+            .takeLast(MAX_HANDLED_FINGERPRINTS)
+        store.edit()
+            .putStringSet(KEY_HANDLED_NOTIFICATIONS, valid.map { encodeHandledEntry(it.first, it.second) }.toSet())
+            .apply()
+    }
+
+    private fun encodeHandledEntry(timestamp: Long, fingerprint: String): String = "$timestamp|$fingerprint"
+
+    private fun decodeHandledEntry(value: String): Pair<Long, String>? {
+        val separator = value.indexOf('|')
+        if (separator <= 0 || separator == value.lastIndex) return null
+        val timestamp = value.substring(0, separator).toLongOrNull() ?: return null
+        val fingerprint = value.substring(separator + 1)
+        return if (fingerprint.isBlank()) null else timestamp to fingerprint
+    }
 }
