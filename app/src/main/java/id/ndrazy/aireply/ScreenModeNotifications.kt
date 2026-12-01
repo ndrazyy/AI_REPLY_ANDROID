@@ -34,12 +34,12 @@ object ScreenModeNotifications {
         val notification = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_ai)
             .setContentTitle("AI Reply · Mode Deteksi Layar")
-            .setContentText("Tekan MULAI untuk memberi izin Android dan membaca layar aplikasi.")
+            .setContentText("Mode deteksi NONAKTIF · tekan HIDUPKAN untuk mulai membaca layar penuh.")
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .addAction(
-                Notification.Action.Builder(R.drawable.ic_stat_ai, "MULAI DETEKSI", startPending).build()
+                Notification.Action.Builder(R.drawable.ic_stat_ai, "HIDUPKAN DETEKSI", startPending).build()
             )
             .build()
         return try {

@@ -23,8 +23,14 @@ import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
+import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
+import com.google.android.gms.tasks.Tasks
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -35,7 +41,16 @@ class ScreenDetectionService : Service() {
     private var imageReader: ImageReader? = null
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
-    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    // OCR seluruh layar dengan model multi-skrip; aplikasi sumber tidak perlu dikenal.
+    private val recognizers by lazy {
+        listOf(
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS),
+            TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()),
+            TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build()),
+            TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build()),
+            TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+        )
+    }
     private val answerExecutor = Executors.newSingleThreadExecutor()
     private val ocrBusy = AtomicBoolean(false)
     @Volatile private var lastQuestionHash = ""
@@ -79,10 +94,6 @@ class ScreenDetectionService : Service() {
                     .apply { description = "Status saat AI Reply membaca layar dengan izin pengguna" }
             )
         }
-        val reset = PendingIntent.getService(
-            this, 9201, Intent(this, ScreenDetectionService::class.java).setAction(ACTION_RESET),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
         val stop = PendingIntent.getService(
             this, 9202, Intent(this, ScreenDetectionService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -90,12 +101,11 @@ class ScreenDetectionService : Service() {
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_ai)
             .setContentTitle("AI Reply · Deteksi layar aktif")
-            .setContentText("Membaca pertanyaan pada layar. RESET saat pindah aplikasi.")
+            .setContentText("Mode deteksi AKTIF · layar dipindai penuh setiap beberapa detik")
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .addAction(Notification.Action.Builder(R.drawable.ic_stat_ai, "RESET", reset).build())
-            .addAction(Notification.Action.Builder(R.drawable.ic_stat_ai, "STOP", stop).build())
+            .addAction(Notification.Action.Builder(R.drawable.ic_stat_ai, "MATIKAN DETEKSI", stop).build())
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
@@ -163,10 +173,23 @@ class ScreenDetectionService : Service() {
             scheduleCapture()
             return
         }
-        recognizer.process(InputImage.fromBitmap(bitmap, 0))
-            .addOnSuccessListener { result -> handleRecognizedText(result.text) }
+        val input = InputImage.fromBitmap(bitmap, 0)
+        val tasks = recognizers.map { it.process(input) }
+        Tasks.whenAllComplete(tasks)
+            .addOnSuccessListener { completed ->
+                val blocks = completed.mapNotNull { task ->
+                    try { (task.result as? Text)?.text?.takeIf { it.isNotBlank() } }
+                    catch (_: Exception) { null }
+                }.distinct()
+                val fullScreenText = blocks.joinToString("\n\n").take(9000)
+                if (fullScreenText.isBlank()) {
+                    AppPrefs.setLastStatus(this, "Layar tertangkap, tetapi teks belum terbaca. Coba perbesar teks atau ubah tampilan aplikasi.")
+                } else {
+                    handleRecognizedText(fullScreenText)
+                }
+            }
             .addOnFailureListener { error ->
-                AppPrefs.setLastStatus(this, "OCR gagal membaca layar: ${error.message?.take(80) ?: "coba lagi"}")
+                AppPrefs.setLastStatus(this, "OCR layar gagal: ${error.message?.take(80) ?: "coba lagi"}")
             }
             .addOnCompleteListener {
                 bitmap.recycle()
@@ -176,10 +199,18 @@ class ScreenDetectionService : Service() {
     }
 
     private fun handleRecognizedText(rawText: String) {
-        val question = MessageRules.extractScreenQuestion(rawText)
-        if (!MessageRules.isEligibleQuestion(question) || MessageRules.isSensitiveMessage(question)) return
+        // Kirim SEMUA teks OCR dari seluruh layar. Jangan memfilter dengan kata tanya,
+        // nama aplikasi, atau format pilihan ganda: soal bisa berupa instruksi, angka,
+        // tabel, atau kalimat singkat tanpa tanda tanya.
+        val fullScreenText = rawText.trim().take(9000)
+        if (fullScreenText.length < 2) return
+        if (MessageRules.isSensitiveMessage(fullScreenText)) {
+            AppPrefs.setLastStatus(this, "Teks layar terbaca, tetapi pengiriman dihentikan karena tampak berisi OTP/PIN/password.")
+            return
+        }
+        val normalized = fullScreenText.lowercase().replace(Regex("\\s+"), " ").trim()
         val hash = MessageDigest.getInstance("SHA-256")
-            .digest(question.lowercase().replace(Regex("\\s+"), " ").toByteArray())
+            .digest(normalized.toByteArray())
             .joinToString("") { "%02x".format(it) }
         if (hash == lastQuestionHash) return
         lastQuestionHash = hash
@@ -191,15 +222,19 @@ class ScreenDetectionService : Service() {
                     AppPrefs.setLastStatus(this, "API key OpenRouter belum tersimpan")
                     return@execute
                 }
-                AppPrefs.setLastStatus(this, "Pertanyaan layar terdeteksi. AI sedang menyiapkan jawaban…")
-                AnswerNotifications.showProcessing(this, question)
+                AppPrefs.setLastStatus(this, "Seluruh teks layar terbaca. AI sedang menganalisis…")
+                AnswerNotifications.showProcessing(this, "Menganalisis seluruh teks layar")
+                val screenPrompt = """HASIL OCR SELURUH LAYAR (dibaca dari atas ke bawah):
+$fullScreenText
+
+TUGAS: Analisis seluruh teks layar sebagai satu konteks. Temukan soal, pertanyaan, instruksi, atau tugas yang sedang ditampilkan, termasuk yang tidak memakai tanda tanya. Gunakan pilihan jawaban, tabel, angka, dan keterangan lain di bagian mana pun layar. Jawab inti tugas secara langsung dan singkat. Jika layar tidak berisi pertanyaan/tugas, jelaskan singkat isi layar."""
                 val answer = OpenRouterClient.answer(
-                    key, AppPrefs.getModel(this), AppPrefs.getMode(this), question
+                    key, AppPrefs.getModel(this), AppPrefs.getMode(this), screenPrompt
                 )
-                AnswerNotifications.show(this, "Deteksi Layar", answer)
-                AppPrefs.setLastStatus(this, "Jawaban dari layar tersedia di notifikasi dan bisa disalin.")
+                AnswerNotifications.show(this, "Analisis Seluruh Layar", answer)
+                AppPrefs.setLastStatus(this, "Seluruh teks layar dianalisis. Jawaban tersedia di notifikasi.")
             } catch (e: Exception) {
-                AppPrefs.setLastStatus(this, "Gagal menjawab layar: ${e.message?.take(100) ?: "periksa koneksi/API key"}")
+                AppPrefs.setLastStatus(this, "Gagal menganalisis layar: ${e.message?.take(100) ?: "periksa koneksi/API key"}")
             } finally {
                 AnswerNotifications.clearProcessing(this)
             }
@@ -225,7 +260,7 @@ class ScreenDetectionService : Service() {
         try { virtualDisplay?.release() } catch (_: Exception) { }
         try { imageReader?.close() } catch (_: Exception) { }
         try { projection?.stop() } catch (_: Exception) { }
-        try { recognizer.close() } catch (_: Exception) { }
+        try { recognizers.forEach { it.close() } } catch (_: Exception) { }
         try { workerThread?.quitSafely() } catch (_: Exception) { }
         try { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIFICATION_ID) } catch (_: Exception) { }
         running = false

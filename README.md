@@ -92,3 +92,11 @@ Pada notifikasi pesan masuk, tersedia **TANYA JAWABAN** untuk menjawab isi pesan
 - Aplikasi yang memakai proteksi layar (`FLAG_SECURE`) dapat menampilkan layar hitam/kosong saat ditangkap.
 
 **Privasi:** Mode 2 menangkap seluruh tampilan layar yang terlihat selama sesi yang kamu setujui. OCR dilakukan di perangkat; teks pertanyaan yang terdeteksi dikirim ke OpenRouter untuk dijawab. Jangan aktifkan saat layar menampilkan informasi rahasia.
+
+
+## Perbaikan pembacaan layar penuh
+- Mode layar menangkap seluruh tampilan Android melalui MediaProjection, tidak bergantung pada nama aplikasi sumber.
+- OCR menjalankan model Latin, Chinese, Devanagari, Japanese, dan Korean; teks gabungan seluruh layar dikirim sebagai satu konteks ke OpenRouter.
+- Tidak lagi menyaring layar berdasarkan kata tanya atau format pilihan ganda.
+- Notifikasi aktif memiliki satu tombol MATIKAN DETEKSI; saat mati, notifikasi launcher memiliki satu tombol HIDUPKAN DETEKSI. Android tetap meminta persetujuan rekam layar saat dihidupkan kembali.
+- Batasan: secure window/DRM dapat menghasilkan layar hitam; OCR tidak menjamin pembacaan tulisan tangan, gambar/diagram tanpa teks, rumus kompleks, atau semua font/bahasa. Teks layar yang terbaca dikirim ke OpenRouter untuk dianalisis. OTP/PIN/password ditahan agar tidak terkirim.
