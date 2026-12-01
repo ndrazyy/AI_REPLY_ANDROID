@@ -10,6 +10,9 @@ class AiNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         AppPrefs.setLastStatus(this, "Akses notifikasi tersambung")
+        if (SecureApiKeyStore.hasKey(this)) {
+            QuestionRequestNotifications.showChatLauncher(this)
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {

@@ -7,7 +7,7 @@ object MessageRules {
     private val sensitiveWords = Regex(
         "(?i)\\b(otp|one[- ]time password|verification code|kode verifikasi|kode keamanan|security code|password|kata sandi|pin)\\b"
     )
-    private val options = Regex("(?i)(^|\\s)[A-E][).:\\-]\\s+\\S+")
+    private val optionPattern = Regex("(?im)(?:^|\\s)([A-E])\\s*[).:\\-]\\s*([^\\r\\n]+?)(?=(?:\\s+[A-E]\\s*[).:\\-]\\s*)|$)")
 
     fun isSensitiveMessage(text: String): Boolean = sensitiveWords.containsMatchIn(text)
 
@@ -15,9 +15,18 @@ object MessageRules {
         val normalized = text.trim()
         if (normalized.length < 3 || normalized.length > 2500) return false
         if (isSensitiveMessage(normalized)) return false
-        return normalized.contains('?') || questionWords.containsMatchIn(normalized) ||
-            options.containsMatchIn(normalized)
+        return normalized.contains('?') || questionWords.containsMatchIn(normalized) || isMultipleChoice(normalized)
     }
 
-    fun isMultipleChoice(text: String): Boolean = options.containsMatchIn(text)
+    fun isMultipleChoice(text: String): Boolean = optionPattern.findAll(text).count() >= 2
+
+    fun optionText(text: String, letter: String): String? {
+        val wanted = letter.uppercase()
+        return optionPattern.findAll(text)
+            .firstOrNull { it.groupValues[1].uppercase() == wanted }
+            ?.groupValues?.get(2)
+            ?.trim()
+            ?.trimEnd('.', ',', ';', ':')
+            ?.takeIf { it.isNotBlank() }
+    }
 }

@@ -64,3 +64,12 @@ Project ini sudah menyertakan workflow `.github/workflows/build-apk.yml`.
 - Minimum Android: 8.0 (API 26)
 - Compile/target SDK: 35
 - Tidak memakai Accessibility Service, overlay permission, SMS permission, atau screen-reading.
+
+
+## Tanya AI lewat notifikasi
+
+Setelah API key tersimpan dan aplikasi pernah dibuka, AI Reply menampilkan notifikasi tetap **AI Reply siap**. Tekan **TANYA AI**, ketik pertanyaan di kolom balas cepat Android, lalu kirim. Jawaban muncul sebagai notifikasi dengan tombol **SALIN** dan **TANYA LAGI**.
+
+Pada notifikasi pesan masuk, tersedia **TANYA JAWABAN** untuk menjawab isi pesan dan **TANYA AI** untuk mengetik pertanyaan lain. Untuk soal pilihan ganda dalam mode AUTO, jawaban ditampilkan sebagai huruf beserta teks opsi, misalnya `C. Bakar`.
+
+**Catatan:** fitur input langsung mengandalkan Android RemoteInput. KIRIM KE CHAT hanya ditampilkan jika aplikasi sumber menyediakan aksi Quick Reply.

@@ -19,6 +19,38 @@ object AnswerNotifications {
     private const val CHANNEL_ID = "ai_reply_answers"
     private val sequence = AtomicInteger((System.currentTimeMillis() % 1_000_000_000L).toInt())
 
+    private const val PROCESSING_NOTIFICATION_ID = 71002
+
+    fun showProcessing(context: Context, question: String) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (!manager.areNotificationsEnabled()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    "Jawaban AI",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply { description = "Jawaban dan status pemrosesan AI Reply" }
+            )
+        }
+        val notice = Notification.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_ai)
+            .setContentTitle("AI Reply sedang berpikir…")
+            .setContentText(question.take(100))
+            .setProgress(0, 0, true)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        try { manager.notify(PROCESSING_NOTIFICATION_ID, notice) } catch (_: Exception) { }
+    }
+
+    fun clearProcessing(context: Context) {
+        try {
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .cancel(PROCESSING_NOTIFICATION_ID)
+        } catch (_: Exception) { }
+    }
+
     fun show(
         context: Context,
         sender: String,
@@ -27,7 +59,7 @@ object AnswerNotifications {
     ): Boolean {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (!manager.areNotificationsEnabled()) {
-            AppPrefs.setLastStatus(context, "Notifikasi AI Reply diblokir di pengaturan aplikasi")
+            AppPrefs.setLastStatus(context, "Notifikasi AI Reply diblokir di pengaturan Android")
             return false
         }
 
@@ -38,7 +70,7 @@ object AnswerNotifications {
                     "Jawaban AI",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Jawaban dari AI Reply untuk pesan masuk"
+                    description = "Jawaban AI, tombol salin, dan kolom pertanyaan lanjutan"
                 }
             )
             if (manager.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) {
@@ -50,7 +82,7 @@ object AnswerNotifications {
         val id = nextId()
         val openPending = PendingIntent.getActivity(
             context,
-            id + 100000000,
+            id + 100_000_000,
             Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -65,16 +97,42 @@ object AnswerNotifications {
 
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_ai)
-            .setContentTitle("Jawaban AI · ${sender.take(45)}")
-            .setContentText(answer)
+            .setContentTitle("Jawaban AI · ${sender.take(40)}")
+            .setContentText(answer.take(180))
             .setStyle(Notification.BigTextStyle().bigText(answer))
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setContentIntent(openPending)
-            .setAutoCancel(true)
+            .setAutoCancel(false)
             .setOnlyAlertOnce(false)
             .addAction(
                 Notification.Action.Builder(R.drawable.ic_stat_ai, "SALIN", copyPending).build()
             )
+
+        // Keep asking without opening the app. This is a real Android inline text field.
+        val followUpIntent = Intent(context, AskAnswerReceiver::class.java)
+            .putExtra(AskAnswerReceiver.EXTRA_SENDER, sender)
+            .putExtra(AskAnswerReceiver.EXTRA_QUESTION, "")
+            .putExtra(AskAnswerReceiver.EXTRA_REPLY_ACTION, replyAction)
+        val followUpPending = PendingIntent.getBroadcast(
+            context,
+            id + 300_000_000,
+            followUpIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+        )
+        val followUpInput = RemoteInput.Builder(AskAnswerReceiver.EXTRA_TYPED_QUESTION)
+            .setLabel("Ketik pertanyaan berikutnya…")
+            .setAllowFreeFormInput(true)
+            .build()
+        builder.addAction(
+            Notification.Action.Builder(
+                R.drawable.ic_stat_ai,
+                "TANYA LAGI",
+                followUpPending
+            ).addRemoteInput(followUpInput)
+                .setAllowGeneratedReplies(true)
+                .build()
+        )
 
         val remoteInputs = replyAction?.remoteInputs
         val canQuickReply = replyAction?.actionIntent != null &&
@@ -87,7 +145,7 @@ object AnswerNotifications {
                 .putExtra(SendQuickReplyReceiver.EXTRA_ACTION, replyAction)
             val sendPending = PendingIntent.getBroadcast(
                 context,
-                id + 200000000,
+                id + 200_000_000,
                 sendIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -103,9 +161,6 @@ object AnswerNotifications {
         return try {
             manager.notify(id, builder.build())
             true
-        } catch (e: SecurityException) {
-            AppPrefs.setLastStatus(context, "Jawaban siap, tetapi izin notifikasi belum diberikan")
-            false
         } catch (e: Exception) {
             AppPrefs.setLastStatus(context, "Gagal menampilkan jawaban: ${e.message ?: "kesalahan sistem"}")
             false
@@ -138,11 +193,10 @@ class SendQuickReplyReceiver : BroadcastReceiver() {
         @Suppress("DEPRECATION")
         val action = intent.getParcelableExtra<Notification.Action>(EXTRA_ACTION)
         val success = send(context, action, answer)
-
         Toast.makeText(
             context,
             if (success) "Jawaban dikirim ke aplikasi chat"
-            else "Gagal mengirim. Aksi Quick Reply mungkin sudah kedaluwarsa atau tidak didukung aplikasi sumber.",
+            else "Gagal mengirim. Aksi Quick Reply mungkin kedaluwarsa atau tidak didukung aplikasi sumber.",
             Toast.LENGTH_LONG
         ).show()
         AppPrefs.setLastStatus(
@@ -152,11 +206,7 @@ class SendQuickReplyReceiver : BroadcastReceiver() {
         )
     }
 
-    private fun send(
-        context: Context,
-        action: Notification.Action?,
-        answer: String
-    ): Boolean {
+    private fun send(context: Context, action: Notification.Action?, answer: String): Boolean {
         if (answer.isBlank() || action?.actionIntent == null) return false
         return try {
             val inputs = action.remoteInputs ?: return false

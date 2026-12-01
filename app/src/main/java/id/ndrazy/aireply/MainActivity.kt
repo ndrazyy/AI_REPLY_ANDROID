@@ -60,6 +60,9 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::accessStatus.isInitialized) refreshStatus()
+        if (SecureApiKeyStore.hasKey(this)) {
+            QuestionRequestNotifications.showChatLauncher(this)
+        }
     }
 
     private fun buildScreen(): View {
@@ -101,7 +104,7 @@ class MainActivity : Activity() {
         val behaviorCard = card()
         behaviorCard.addView(sectionHeading("CARA KERJA"))
         behaviorCard.addView(text(
-            "AI Reply memantau teks notifikasi yang kamu izinkan. Saat ada pesan yang cocok, notifikasi TANYA JAWABAN akan muncul. OpenRouter baru dihubungi setelah tombol itu ditekan.",
+            "Setelah API key tersimpan, notifikasi AI Reply siap menyediakan kolom TANYA AI. Ketik pertanyaan langsung dari notifikasi; jawaban muncul sebagai notifikasi baru dan bisa disalin tanpa membuka aplikasi.",
             13f,
             muted
         ), spacedParams(top = 8))
@@ -125,7 +128,7 @@ class MainActivity : Activity() {
         behaviorCard.addView(enabledSwitch, spacedParams(top = 14))
 
         behaviorCard.addView(text(
-            "AI tidak menjawab otomatis. Tekan TANYA JAWABAN untuk meminta jawaban. Kode OTP, password, PIN, dan pesan verifikasi tetap dilewati.",
+            "TANYA AI menerima pertanyaan yang kamu ketik di notifikasi. TANYA JAWABAN dapat menjawab teks dari pesan masuk. Jawaban bisa disalin; OTP, password, dan PIN tetap dilewati.",
             11f,
             muted
         ), spacedParams(top = 10))
@@ -135,7 +138,7 @@ class MainActivity : Activity() {
         answerCard.addView(sectionHeading("FORMAT JAWABAN"))
         answerCard.addView(text("Pilih cara AI menyusun jawaban.", 12f, muted), spacedParams(top = 6))
         val modes = listOf(
-            "AUTO · pilihan ganda = huruf, lainnya = singkat",
+            "AUTO · pilihan ganda = C. Opsi, lainnya = singkat",
             "HURUF SAJA · A / B / C / D / E",
             "JAWABAN SINGKAT · satu kalimat"
         )
@@ -288,6 +291,9 @@ class MainActivity : Activity() {
         }
         hideKeyboard()
         refreshStatus()
+        if (SecureApiKeyStore.hasKey(this)) {
+            QuestionRequestNotifications.showChatLauncher(this)
+        }
         toast("Pengaturan disimpan")
     }
 
@@ -428,7 +434,7 @@ class MainActivity : Activity() {
             append(if (notificationAllowed) "DIIZINKAN" else "BELUM DIIZINKAN")
             append("\nAPI key: ")
             append(if (keyReady) "TERSIMPAN" else "BELUM ADA")
-            append("\nAI otomatis: ")
+            append("\nPemantauan notifikasi: ")
             append(if (AppPrefs.isEnabled(this@MainActivity)) "AKTIF" else "NONAKTIF")
         }
         activityStatus.text = AppPrefs.getLastStatus(this)
