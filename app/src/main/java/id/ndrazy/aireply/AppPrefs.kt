@@ -13,6 +13,9 @@ object AppPrefs {
     private const val KEY_HANDLED_NOTIFICATIONS = "handled_notification_fingerprints"
     private const val HANDLED_TTL_MS = 24 * 60 * 60 * 1000L
     private const val MAX_HANDLED_FINGERPRINTS = 200
+    private const val KEY_MODEL_LOG = "model_log"
+    private const val KEY_FREE_MODELS = "free_models_cache"
+    private const val KEY_FREE_MODELS_TIME = "free_models_cache_time"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -92,6 +95,35 @@ object AppPrefs {
             .putStringSet(KEY_HANDLED_NOTIFICATIONS, valid.map { encodeHandledEntry(it.first, it.second) }.toSet())
             .apply()
     }
+
+    /** Keep a short rolling log of model selection and fallback attempts. */
+    @Synchronized
+    fun addModelLog(context: Context, line: String) {
+        val store = prefs(context)
+        val old = store.getString(KEY_MODEL_LOG, "").orEmpty()
+        val entries = (listOf(line) + old.lines().filter { it.isNotBlank() }).take(30)
+        store.edit().putString(KEY_MODEL_LOG, entries.joinToString("\n")).apply()
+    }
+
+    /** Reuse the free-model list for six hours to avoid repeated discovery requests. */
+    fun getCachedFreeModels(context: Context): List<String>? {
+        val store = prefs(context)
+        val savedAt = store.getLong(KEY_FREE_MODELS_TIME, 0L)
+        if (System.currentTimeMillis() - savedAt > 6 * 60 * 60 * 1000L) return null
+        return store.getString(KEY_FREE_MODELS, "").orEmpty()
+            .lines().filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }
+    }
+
+    fun setCachedFreeModels(context: Context, models: List<String>) {
+        prefs(context).edit()
+            .putString(KEY_FREE_MODELS, models.joinToString("\n"))
+            .putLong(KEY_FREE_MODELS_TIME, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun getModelLog(context: Context): String =
+        prefs(context).getString(KEY_MODEL_LOG, "Belum ada aktivitas model")
+            ?: "Belum ada aktivitas model"
 
     private fun encodeHandledEntry(timestamp: Long, fingerprint: String): String = "$timestamp|$fingerprint"
 

@@ -1,5 +1,6 @@
 package id.ndrazy.aireply
 
+import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -8,6 +9,82 @@ import java.net.URL
 
 object OpenRouterClient {
     private const val ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+    private const val MODELS_ENDPOINT = "https://openrouter.ai/api/v1/models"
+
+    /** Auto mode discovers free models, tries them in order, and logs each attempt. */
+    fun answerSmart(context: Context, apiKey: String, preferredModel: String, mode: String, question: String): String {
+        val requested = preferredModel.trim().ifBlank { "AUTO GRATIS" }
+        val freeModels = try {
+            AppPrefs.getCachedFreeModels(context)
+                ?: fetchFreeModels(apiKey).also { AppPrefs.setCachedFreeModels(context, it) }
+        } catch (e: Exception) {
+            AppPrefs.addModelLog(context, "Gagal memuat daftar model: ${e.message?.take(90)}")
+            emptyList()
+        }
+        val candidates = if (requested.equals("AUTO GRATIS", true) ||
+            requested.equals("AUTO", true) || requested == "openrouter/auto"
+        ) {
+            (freeModels + listOf("openrouter/auto")).distinct().take(6)
+        } else {
+            (listOf(requested) + freeModels.filter { it != requested }).distinct().take(6)
+        }
+
+        var lastError: Exception? = null
+        for ((index, model) in candidates.withIndex()) {
+            try {
+                AppPrefs.addModelLog(context, "Mencoba model: $model")
+                val result = answer(apiKey, model, mode, question)
+                AppPrefs.addModelLog(context, "BERHASIL: $model")
+                AppPrefs.setLastStatus(context, "Model aktif: $model")
+                return result
+            } catch (e: Exception) {
+                lastError = e
+                val reason = e.message?.take(110) ?: "error"
+                AppPrefs.addModelLog(context, "GAGAL $model: $reason")
+                // Rotate only on quota, rate-limit, overload, or temporary server errors.
+                val retryable = Regex("HTTP (402|404|429|5\\d{2})").containsMatchIn(reason) ||
+                    reason.contains("rate", true) || reason.contains("limit", true) ||
+                    reason.contains("tempor", true) || reason.contains("overload", true)
+                if (!retryable || index == candidates.lastIndex) break
+            }
+        }
+        throw lastError ?: IOException("Tidak ada model gratis yang tersedia. Periksa koneksi atau API key.")
+    }
+
+    fun fetchFreeModels(apiKey: String): List<String> {
+        if (apiKey.isBlank()) throw IOException("API key OpenRouter belum diisi")
+        val connection = (URL(MODELS_ENDPOINT).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 12_000
+            readTimeout = 18_000
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) throw IOException("Daftar model HTTP $status")
+            val data = JSONObject(raw).optJSONArray("data") ?: JSONArray()
+            val result = ArrayList<String>()
+            for (i in 0 until data.length()) {
+                val item = data.optJSONObject(i) ?: continue
+                val id = item.optString("id").trim()
+                val pricing = item.optJSONObject("pricing") ?: continue
+                val prompt = pricing.optString("prompt", "")
+                val completion = pricing.optString("completion", "")
+                if (id.isNotBlank() && isZeroPrice(prompt) && isZeroPrice(completion)) {
+                    result.add(id)
+                }
+            }
+            return result.distinct().take(25)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun isZeroPrice(value: String): Boolean =
+        try { value.toDouble() == 0.0 } catch (_: Exception) { false }
 
     fun answer(apiKey: String, model: String, mode: String, question: String): String {
         if (apiKey.isBlank()) throw IOException("API key OpenRouter belum diisi")

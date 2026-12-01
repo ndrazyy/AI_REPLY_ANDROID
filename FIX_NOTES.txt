@@ -1,0 +1,12 @@
+AI_REPLY_ANDROID build repair v1.2.1
+
+Root cause from GitHub Actions run #16:
+AiRequestService.kt calls OpenRouterClient.answerSmart(...), but commit #16 removed answerSmart from OpenRouterClient.kt.
+The same commit also removed AppPrefs helpers required by the previous smart model fallback.
+
+Patch:
+- Restores OpenRouterClient.answerSmart and free-model discovery/fallback.
+- Restores AppPrefs model-log and six-hour free-model cache helpers.
+- Preserves current AI screen toggle and handled-notification fingerprint/TTL logic.
+
+Apply this ZIP as an overlay to the existing AI_REPLY_ANDROID repository. It intentionally contains only the two changed Kotlin files and this note; it does not delete or replace other project files.
