@@ -9,10 +9,12 @@ object MessageRules {
     )
     private val options = Regex("(?i)(^|\\s)[A-E][).:\\-]\\s+\\S+")
 
+    fun isSensitiveMessage(text: String): Boolean = sensitiveWords.containsMatchIn(text)
+
     fun isEligibleQuestion(text: String): Boolean {
         val normalized = text.trim()
         if (normalized.length < 3 || normalized.length > 2500) return false
-        if (sensitiveWords.containsMatchIn(normalized)) return false
+        if (isSensitiveMessage(normalized)) return false
         return normalized.contains('?') || questionWords.containsMatchIn(normalized) ||
             options.containsMatchIn(normalized)
     }

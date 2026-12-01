@@ -1,6 +1,6 @@
 # AI REPLY — Android Notification Answer Assistant
 
-Aplikasi Android native berbasis Kotlin. AI Reply membaca teks notifikasi yang terlihat, mendeteksi pertanyaan, mengirim pertanyaan ke OpenRouter, lalu menampilkan hasilnya sebagai notifikasi jawaban di HP.
+Aplikasi Android native berbasis Kotlin. AI Reply membaca teks notifikasi yang diizinkan, lalu menampilkan notifikasi permintaan dengan tombol **TANYA JAWABAN**. Pertanyaan baru dikirim ke OpenRouter setelah tombol tersebut ditekan. Hasilnya muncul sebagai notifikasi jawaban.
 
 ## Fitur
 
@@ -11,9 +11,10 @@ Aplikasi Android native berbasis Kotlin. AI Reply membaca teks notifikasi yang t
   - **AUTO** — soal pilihan ganda mengeluarkan huruf `A/B/C/D/E` saja; pertanyaan lain dijawab singkat.
   - **HURUF SAJA** — hanya satu huruf `A/B/C/D/E`.
   - **JAWABAN SINGKAT** — satu kalimat pendek.
-- Memindai teks notifikasi yang terlihat dan mendeteksi pertanyaan.
-- Hasil AI muncul sebagai notifikasi baru dengan tombol **SALIN**.
-- Opsi **Balas pengirim otomatis** memakai Android `RemoteInput`. Fitur ini nonaktif secara default dan hanya bisa bekerja saat aplikasi sumber menyediakan tombol balas cepat.
+- Memantau teks notifikasi yang terlihat dan mencari pertanyaan atau pesan dengan aksi Quick Reply.
+- Notifikasi pertama berisi tombol **TANYA JAWABAN**. OpenRouter tidak dipanggil sebelum tombol ditekan.
+- Notifikasi hasil berisi tombol **SALIN** dan, bila aplikasi sumber menyediakan Android `RemoteInput`, **KIRIM KE CHAT**.
+- Data pertanyaan dan aksi Quick Reply dibawa dalam `PendingIntent`, sehingga tidak bergantung pada penyimpanan objek sementara di memori proses.
 - Melewati pesan yang terdeteksi berisi OTP, kode verifikasi, password, atau PIN.
 - Isi pesan tidak disimpan sebagai riwayat di aplikasi. Status aktivitas terakhir saja yang disimpan.
 - Nama pengirim tidak dikirim ke OpenRouter; hanya teks pertanyaannya.
@@ -25,7 +26,7 @@ Aplikasi Android native berbasis Kotlin. AI Reply membaca teks notifikasi yang t
 3. Pertanyaan harus tersedia sebagai teks notifikasi yang dapat dibaca. Isi pertanyaan yang hanya ada di gambar, voice note, atau preview yang disembunyikan tidak dapat diproses versi ini.
 4. Preview pesan harus diizinkan oleh Android dan aplikasi sumber.
 5. Teks pertanyaan dikirim ke OpenRouter/model provider yang dipilih untuk menghasilkan jawaban. Jangan gunakan untuk pesan rahasia atau sensitif.
-6. Balas otomatis nonaktif saat pertama dipasang. Aktifkan hanya untuk chat yang memang kamu izinkan menerima balasan AI.
+6. AI tidak membalas otomatis. Pengiriman hanya terjadi setelah pengguna menekan tombol **KIRIM KE CHAT** pada notifikasi hasil.
 
 ## Cara membuat APK lewat Android Studio
 
@@ -53,8 +54,9 @@ Project ini sudah menyertakan workflow `.github/workflows/build-apk.yml`.
 4. Tekan **SIMPAN PENGATURAN**.
 5. Tekan **AKTIFKAN AKSES NOTIFIKASI**, lalu aktifkan AI Reply di halaman Pengaturan Android.
 6. Tekan **IZINKAN NOTIFIKASI JAWABAN** dan berikan izin.
-7. Nyalakan **Aktifkan AI otomatis**.
-8. Biarkan **Balas pengirim otomatis** mati sampai kamu memang ingin jawaban AI dikirim sebagai chat ke pengirim.
+7. Nyalakan **Aktifkan pemantauan notifikasi**.
+8. Saat pesan masuk, perluas notifikasi AI Reply lalu tekan **TANYA JAWABAN**. Setelah jawaban muncul, perluas notifikasi hasil untuk melihat aksi **SALIN** atau **KIRIM KE CHAT**.
+9. **KIRIM KE CHAT** hanya tersedia pada notifikasi sumber yang benar-benar menyediakan aksi Android `RemoteInput` dengan input teks bebas.
 
 ## Info teknis
 

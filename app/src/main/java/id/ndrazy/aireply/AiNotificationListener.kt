@@ -1,14 +1,10 @@
 package id.ndrazy.aireply
 
 import android.app.Notification
-import android.app.RemoteInput
-import android.content.Intent
-import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import java.security.MessageDigest
 import java.util.LinkedHashMap
-import java.util.concurrent.Executors
 
 class AiNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
@@ -29,7 +25,7 @@ class AiNotificationListener : NotificationListenerService() {
         val messageText = extractMessageText(notification)
 
         if (!AppPrefs.isEnabled(this)) {
-            AppPrefs.setLastStatus(this, "Notifikasi dari $sender diterima, tetapi AI otomatis NONAKTIF")
+            AppPrefs.setLastStatus(this, "Pemantauan notifikasi NONAKTIF. Aktifkan sakelar pemantauan di AI Reply.")
             return
         }
         if (messageText.isBlank()) {
@@ -38,11 +34,18 @@ class AiNotificationListener : NotificationListenerService() {
         }
         val replyAction = findReplyAction(notification)
 
-        if (!MessageRules.isEligibleQuestion(messageText) && replyAction == null) {
-            AppPrefs.setLastStatus(this, "Notifikasi dilewati: bukan pertanyaan dan tidak memiliki tombol balas cepat")
+        if (MessageRules.isSensitiveMessage(messageText)) {
+            AppPrefs.setLastStatus(this, "Notifikasi dari $sender dilewati karena berisi kemungkinan OTP, password, atau PIN")
             return
         }
-        val fingerprint = fingerprint(sbn.packageName, sbn.key, messageText)
+        if (!MessageRules.isEligibleQuestion(messageText) && replyAction == null) {
+            AppPrefs.setLastStatus(this, "Pesan dari $sender dilewati: bukan pertanyaan dan tidak memiliki tombol Quick Reply")
+            return
+        }
+        val actionSignature = replyAction?.remoteInputs
+            ?.joinToString(",") { it.resultKey }
+            ?: "no-quick-reply"
+        val fingerprint = fingerprint(sbn.packageName, sbn.key, messageText, actionSignature)
         if (!SeenMessages.add(fingerprint)) return
 
         val shown = QuestionRequestNotifications.show(
@@ -54,8 +57,10 @@ class AiNotificationListener : NotificationListenerService() {
 
         AppPrefs.setLastStatus(
             this,
-            if (shown) "Pertanyaan dari $sender menunggu tombol TANYA JAWABAN"
-            else "Gagal menampilkan permintaan jawaban. Periksa izin notifikasi AI Reply."
+            if (shown) {
+                if (replyAction != null) "Pesan dari $sender terdeteksi dengan Quick Reply. Buka notifikasi AI Reply dan tekan TANYA JAWABAN."
+                else "Pertanyaan dari $sender menunggu tombol TANYA JAWABAN. Pesan asal tidak memiliki Quick Reply."
+            } else "Gagal menampilkan permintaan jawaban. Periksa izin dan kanal notifikasi AI Reply."
         )
     }
 
@@ -94,30 +99,17 @@ class AiNotificationListener : NotificationListenerService() {
         return extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.take(2500).orEmpty()
     }
 
-    private fun sendQuickReply(action: Notification.Action, answer: String): Boolean {
-        return try {
-            val remoteInputs = action.remoteInputs ?: return false
-            val input = remoteInputs.firstOrNull { it.allowFreeFormInput && it.resultKey.isNotBlank() }
-                ?: return false
-            val fillInIntent = Intent()
-            val results = Bundle().apply { putCharSequence(input.resultKey, answer) }
-            RemoteInput.addResultsToIntent(remoteInputs, fillInIntent, results)
-            action.actionIntent.send(this, 0, fillInIntent)
-            true
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun fingerprint(packageName: String, key: String, text: String): String {
-        val raw = "$packageName|$key|$text".toByteArray(Charsets.UTF_8)
+    private fun fingerprint(
+        packageName: String,
+        key: String,
+        text: String,
+        actionSignature: String
+    ): String {
+        val raw = "$packageName|$key|$text|$actionSignature".toByteArray(Charsets.UTF_8)
         return MessageDigest.getInstance("SHA-256").digest(raw)
             .joinToString("") { "%02x".format(it) }
     }
 
-    companion object {
-        private val worker = Executors.newSingleThreadExecutor()
-    }
 }
 
 /** Small in-memory de-duplication window. Message text is not written to disk. */

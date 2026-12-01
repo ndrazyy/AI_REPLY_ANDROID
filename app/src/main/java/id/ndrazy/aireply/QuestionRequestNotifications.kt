@@ -8,38 +8,15 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import java.util.LinkedHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
-private data class QuestionRequest(
-    val sender: String,
-    val question: String,
-    val replyAction: Notification.Action?
-)
-
-private object QuestionRequestStore {
-    private val lock = Any()
-    private val ids = AtomicInteger(4000)
-    private val requests = LinkedHashMap<Int, QuestionRequest>()
-
-    fun add(sender: String, question: String, action: Notification.Action?): Int {
-        val id = ids.incrementAndGet()
-        synchronized(lock) {
-            while (requests.size >= 40) {
-                requests.remove(requests.keys.first())
-            }
-            requests[id] = QuestionRequest(sender, question, action)
-        }
-        return id
-    }
-
-    fun take(id: Int): QuestionRequest? =
-        synchronized(lock) { requests.remove(id) }
-}
-
 object QuestionRequestNotifications {
     private const val CHANNEL = "ai_reply_requests"
+    private const val EXTRA_SENDER = "request_sender"
+    private const val EXTRA_QUESTION = "request_question"
+    private const val EXTRA_REPLY_ACTION = "request_reply_action"
+    private val sequence = AtomicInteger((System.currentTimeMillis() % 1_000_000_000L).toInt())
 
     fun show(
         context: Context,
@@ -50,24 +27,25 @@ object QuestionRequestNotifications {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
             as NotificationManager
 
-        if (!manager.areNotificationsEnabled()) return false
-
-        if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL,
-                    "Permintaan Jawaban AI",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "Tombol untuk meminta AI menjawab pesan masuk"
-                }
-            )
+        if (!manager.areNotificationsEnabled()) {
+            AppPrefs.setLastStatus(context, "Notifikasi AI Reply diblokir di pengaturan Android")
+            return false
         }
 
-        val id = QuestionRequestStore.add(sender, question, replyAction)
+        manager.createNotificationChannelIfNeeded()
+        if (Build.VERSION.SDK_INT >= 26 &&
+            manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE
+        ) {
+            AppPrefs.setLastStatus(context, "Kanal Permintaan Jawaban AI dibisukan. Aktifkan di pengaturan notifikasi AI Reply.")
+            return false
+        }
 
+        val id = nextId()
         val askIntent = Intent(context, AskAnswerReceiver::class.java)
             .putExtra(AskAnswerReceiver.EXTRA_ID, id)
+            .putExtra(EXTRA_SENDER, sender)
+            .putExtra(EXTRA_QUESTION, question)
+            .putExtra(EXTRA_REPLY_ACTION, replyAction)
 
         val askPending = PendingIntent.getBroadcast(
             context,
@@ -78,19 +56,20 @@ object QuestionRequestNotifications {
 
         val openPending = PendingIntent.getActivity(
             context,
-            id + 50000,
+            id + 1,
             Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val notification = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_ai)
-            .setContentTitle("PERTANYAAN BARU · $sender")
+            .setContentTitle("PERTANYAAN BARU · ${sender.take(45)}")
             .setContentText(question.take(180))
             .setStyle(Notification.BigTextStyle().bigText(question))
+            .setCategory(Notification.CATEGORY_MESSAGE)
             .setContentIntent(openPending)
             .setAutoCancel(true)
-            .setPriority(Notification.PRIORITY_HIGH)
+            .setOnlyAlertOnce(false)
             .addAction(
                 Notification.Action.Builder(
                     R.drawable.ic_stat_ai,
@@ -103,31 +82,51 @@ object QuestionRequestNotifications {
         return try {
             manager.notify(id, notification)
             true
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            AppPrefs.setLastStatus(context, "Android menolak notifikasi permintaan jawaban: ${e.message ?: "izin notifikasi"}")
+            false
+        } catch (e: Exception) {
+            AppPrefs.setLastStatus(context, "Gagal membuat notifikasi permintaan: ${e.message ?: "kesalahan sistem"}")
             false
         }
+    }
+
+    private fun NotificationManager.createNotificationChannelIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL,
+                    "Permintaan Jawaban AI",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Tombol untuk meminta AI menjawab pesan masuk"
+                }
+            )
+        }
+    }
+
+    private fun nextId(): Int {
+        val id = sequence.incrementAndGet()
+        return if (id > 0) id else sequence.updateAndGet { 5000 }
     }
 }
 
 class AskAnswerReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val id = intent.getIntExtra(EXTRA_ID, -1)
-        val request = QuestionRequestStore.take(id) ?: run {
-            AppPrefs.setLastStatus(
-                context,
-                "Permintaan kedaluwarsa. Tunggu pesan baru dan coba lagi."
-            )
+        val sender = intent.getStringExtra(EXTRA_SENDER).orEmpty()
+        val question = intent.getStringExtra(EXTRA_QUESTION).orEmpty()
+        @Suppress("DEPRECATION")
+        val replyAction = intent.getParcelableExtra<Notification.Action>(EXTRA_REPLY_ACTION)
+
+        if (question.isBlank()) {
+            AppPrefs.setLastStatus(context, "Teks pertanyaan tidak tersedia. Kirim pesan baru lalu coba lagi.")
             return
         }
 
         val pendingResult = goAsync()
-
         executor.execute {
             try {
-                AppPrefs.setLastStatus(
-                    context,
-                    "Sedang meminta jawaban AI untuk ${request.sender}"
-                )
+                AppPrefs.setLastStatus(context, "Sedang meminta jawaban AI untuk $sender")
 
                 val apiKey = SecureApiKeyStore.load(context)
                 if (apiKey.isNullOrBlank()) {
@@ -139,24 +138,19 @@ class AskAnswerReceiver : BroadcastReceiver() {
                     apiKey = apiKey,
                     model = AppPrefs.getModel(context),
                     mode = AppPrefs.getMode(context),
-                    question = request.question
+                    question = question
                 )
 
-                val shown = AnswerNotifications.show(
-                    context,
-                    request.sender,
-                    answer,
-                    request.replyAction
-                )
-
+                val shown = AnswerNotifications.show(context, sender, answer, replyAction)
                 AppPrefs.setLastStatus(
                     context,
-                    if (shown) "Jawaban AI tersedia di notifikasi"
-                    else "Jawaban dibuat tetapi notifikasi tidak dapat ditampilkan"
+                    if (shown) {
+                        if (replyAction != null) "Jawaban siap. Periksa notifikasi Jawaban AI dan tekan KIRIM KE CHAT."
+                        else "Jawaban siap. Pesan asal tidak menyediakan Quick Reply; gunakan SALIN."
+                    } else "Jawaban dibuat, tetapi notifikasi jawaban tidak dapat ditampilkan. Periksa izin dan kanal notifikasi."
                 )
             } catch (e: Exception) {
-                val reason = e.message?.take(120)
-                    .orEmpty().ifBlank { "periksa koneksi dan API key" }
+                val reason = e.message?.take(120).orEmpty().ifBlank { "periksa koneksi dan API key" }
                 AppPrefs.setLastStatus(context, "Gagal meminta jawaban: $reason")
             } finally {
                 pendingResult.finish()
@@ -166,6 +160,9 @@ class AskAnswerReceiver : BroadcastReceiver() {
 
     companion object {
         const val EXTRA_ID = "question_request_id"
+        private const val EXTRA_SENDER = "request_sender"
+        private const val EXTRA_QUESTION = "request_question"
+        private const val EXTRA_REPLY_ACTION = "request_reply_action"
         private val executor = Executors.newSingleThreadExecutor()
     }
 }

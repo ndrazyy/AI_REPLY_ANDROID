@@ -42,7 +42,6 @@ class MainActivity : Activity() {
     private lateinit var modelInput: EditText
     private lateinit var modeSpinner: Spinner
     private lateinit var enabledSwitch: Switch
-    private lateinit var autoSendSwitch: Switch
     private lateinit var testResult: TextView
     private val testWorker = Executors.newSingleThreadExecutor()
     private var startupPermissionFlowStarted = false
@@ -102,13 +101,13 @@ class MainActivity : Activity() {
         val behaviorCard = card()
         behaviorCard.addView(sectionHeading("CARA KERJA"))
         behaviorCard.addView(text(
-            "AI memindai teks notifikasi yang terlihat, mendeteksi pertanyaan, lalu mengirim hasilnya sebagai notifikasi jawaban di HP.",
+            "AI Reply memantau teks notifikasi yang kamu izinkan. Saat ada pesan yang cocok, notifikasi TANYA JAWABAN akan muncul. OpenRouter baru dihubungi setelah tombol itu ditekan.",
             13f,
             muted
         ), spacedParams(top = 8))
 
         enabledSwitch = Switch(this).apply {
-            text = "Aktifkan AI otomatis"
+            text = "Aktifkan pemantauan notifikasi"
             textSize = 15f
             setTextColor(white)
             isChecked = AppPrefs.isEnabled(this@MainActivity)
@@ -125,24 +124,8 @@ class MainActivity : Activity() {
         }
         behaviorCard.addView(enabledSwitch, spacedParams(top = 14))
 
-        autoSendSwitch = Switch(this).apply {
-            text = "Balas pengirim otomatis"
-            textSize = 15f
-            setTextColor(white)
-            isChecked = AppPrefs.isAutoSendEnabled(this@MainActivity)
-            setOnCheckedChangeListener { _, checked ->
-                AppPrefs.setAutoSendEnabled(this@MainActivity, checked)
-                if (checked) toast("Balasan hanya terkirim jika notifikasi punya tombol Balas")
-            }
-        }
-        behaviorCard.addView(autoSendSwitch, spacedParams(top = 10))
         behaviorCard.addView(text(
-            "Jika aktif, jawaban juga dikirim ke pengirim melalui tombol balas cepat yang disediakan aplikasi chat. Fitur ini nonaktif secara default.",
-            11f,
-            muted
-        ), spacedParams(top = 3))
-        behaviorCard.addView(text(
-            "Hanya notifikasi dengan teks yang terdeteksi sebagai pertanyaan. Kode OTP, password, PIN, dan pesan verifikasi dilewati.",
+            "AI tidak menjawab otomatis. Tekan TANYA JAWABAN untuk meminta jawaban. Kode OTP, password, PIN, dan pesan verifikasi tetap dilewati.",
             11f,
             muted
         ), spacedParams(top = 10))
@@ -265,7 +248,7 @@ class MainActivity : Activity() {
         val privacyCard = card()
         privacyCard.addView(sectionHeading("PRIVASI & BATASAN"))
         privacyCard.addView(text(
-            "Teks notifikasi yang terdeteksi sebagai pertanyaan diproses oleh model OpenRouter untuk menghasilkan jawaban. Riwayat isi pesan tidak disimpan oleh aplikasi. API key dienkripsi dengan Android Keystore. Balas otomatis hanya bisa bekerja pada aplikasi yang menyediakan aksi Quick Reply; aplikasi lain tetap hanya menampilkan notifikasi jawaban.",
+            "Teks notifikasi diproses oleh OpenRouter hanya setelah tombol TANYA JAWABAN ditekan. Isi pesan tidak disimpan sebagai riwayat. API key dienkripsi dengan Android Keystore. KIRIM KE CHAT hanya tersedia bila aplikasi sumber menyediakan aksi Quick Reply Android.",
             12f,
             muted
         ), spacedParams(top = 8))
